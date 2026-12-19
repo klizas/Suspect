@@ -268,6 +268,7 @@ v_signed: ['Signed release', 'Versión firmada'], v_local: ['Added by hand', 'A�
   v_updates: ['Updates', 'Actualizaciones'], v_channel: ['Channel', 'Canal'], v_stable: ['Stable', 'Estable'], v_experimental: ['Experimental', 'Experimental'], v_check: ['Check for updates', 'Buscar actualizaciones'],
   v_not_configured: ['This launcher does not tell you about new versions yet. They are on the project’s page.', 'Este launcher todavía no avisa de versiones nuevas. Están en la página del proyecto.'],
   v_launcher: ['Launcher', 'Launcher'], v_launcher_now: ['You have {0}', 'Tienes {0}'], v_launcher_new: ['{0} is available', '{0} está disponible'], v_update: ['Update', 'Actualizar'], v_install: ['Install', 'Instalar'], v_up_to_date: ['You have the latest version', 'Tienes la última versión'],
+  v_launcher_new_linux: ['{0} is available. To update, run git pull in the launcher’s source folder, run launcher/linux/install.sh again, then restart the launcher.', '{0} está disponible. Para actualizar, ejecuta git pull en la carpeta del código del launcher, vuelve a ejecutar launcher/linux/install.sh y reinicia el launcher.'],
   v_failed: ['Version {0} did not open, so the previous one was put back.', 'La versión {0} no se abrió, así que se ha recuperado la anterior.'], downloading: ['Downloading {0}', 'Descargando {0}'],
 
   // diagnostics
