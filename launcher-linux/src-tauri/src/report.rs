@@ -8,10 +8,10 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 /// Runs taken (the newest), and how much of each text file's end.
-const RUNS: usize = 3;
+pub const RUNS: usize = 3;
 /// Shader preparations taken (the newest): how long it took and what it reused tell why a
 /// first start was slow or hung, which a run's log alone does not.
-const PREPARATIONS: usize = 1;
+pub const PREPARATIONS: usize = 1;
 const MOST_BYTES: u64 = 2 << 20;
 /// What a run's log has beside it.
 const BESIDE: [&str; 4] = [".stdout.log", ".launch.json", ".exit.json", ".proton.log"];
