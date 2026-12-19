@@ -211,10 +211,21 @@ pub struct WineStart<'a> {
 
 const HEAP: &str = "PROTON_VKD3D_DESCRIPTOR_HEAP";
 
-/// "1" when the player turns it on, else the environment's value: vkd3d-proton keeps VK_EXT_descriptor_heap off on NVIDIA, and some PCs then lose the device (Xid 109).
-pub fn descriptor_heap(on: bool, env: Lookup) -> Option<(String, String)> {
-    let value = if on { Some("1".into()) } else { env(HEAP).filter(|v| !v.is_empty()) };
+/// "1" when the player turns it on, the environment's value when they turn it off. Left to the launcher: the environment's value,
+/// else "1" where this start has VK_EXT_descriptor_heap `turned_off`, because some PCs then lose the device (Xid 13, 31 or 109).
+pub fn descriptor_heap(choice: Option<bool>, turned_off: bool, env: Lookup) -> Option<(String, String)> {
+    let own = env(HEAP).filter(|v| !v.is_empty());
+    let value = match choice {
+        Some(true) => Some("1".into()),
+        Some(false) => own,
+        None => own.or_else(|| turned_off.then(|| "1".into())),
+    };
     value.map(|v| (HEAP.into(), v))
+}
+
+/// Whether a vkd3d-proton library (`d3d12core.dll`) reads the variable: GE-Proton's does, since 11-19 turns the extension off on NVIDIA's driver.
+pub fn reads_descriptor_heap(library: &[u8]) -> bool {
+    library.windows(HEAP.len()).any(|w| w == HEAP.as_bytes())
 }
 
 /// Whether a run that lost the device is worth trying again with the descriptor heap on.
@@ -714,12 +725,30 @@ mod tests {
     }
 
     #[test]
-    fn should_leave_the_descriptor_heap_unset_unless_the_player_turns_it_on() {
-        assert_eq!(descriptor_heap(false, &env_of(&[])), None);
-        assert_eq!(descriptor_heap(false, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "")])), None);
-        assert_eq!(descriptor_heap(true, &env_of(&[])), Some(("PROTON_VKD3D_DESCRIPTOR_HEAP".to_string(), "1".to_string())));
-        assert_eq!(descriptor_heap(false, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "0")])).unwrap().1, "0", "the environment's value is kept");
-        assert_eq!(descriptor_heap(true, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "0")])).unwrap().1, "1", "the switch wins");
+    fn should_set_the_descriptor_heap_itself_only_where_proton_turns_the_extension_off() {
+        let one = Some(("PROTON_VKD3D_DESCRIPTOR_HEAP".to_string(), "1".to_string()));
+        assert_eq!(descriptor_heap(None, true, &env_of(&[])), one);
+        assert_eq!(descriptor_heap(None, false, &env_of(&[])), None);
+        assert_eq!(descriptor_heap(None, true, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "")])), one);
+        assert_eq!(descriptor_heap(None, true, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "0")])).unwrap().1, "0", "the environment's value comes first");
+        assert_eq!(descriptor_heap(None, false, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "1")])).unwrap().1, "1", "the environment's value is kept");
+    }
+
+    #[test]
+    fn should_follow_the_players_choice_of_the_descriptor_heap() {
+        assert_eq!(descriptor_heap(Some(false), true, &env_of(&[])), None);
+        assert_eq!(descriptor_heap(Some(false), true, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "")])), None);
+        assert_eq!(descriptor_heap(Some(true), false, &env_of(&[])), Some(("PROTON_VKD3D_DESCRIPTOR_HEAP".to_string(), "1".to_string())));
+        assert_eq!(descriptor_heap(Some(false), true, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "0")])).unwrap().1, "0", "the environment's value is kept");
+        assert_eq!(descriptor_heap(Some(true), false, &env_of(&[("PROTON_VKD3D_DESCRIPTOR_HEAP", "0")])).unwrap().1, "1", "the switch wins");
+    }
+
+    #[test]
+    fn should_tell_a_vkd3d_proton_that_reads_the_descriptor_heap_variable() {
+        assert!(reads_descriptor_heap(b"\0Disabling VK_EXT_descriptor_heap on NVIDIA, set PROTON_VKD3D_DESCRIPTOR_HEAP=1 to keep it.\n\0"));
+        assert!(!reads_descriptor_heap(b"\0VK_EXT_descriptor_heap enabled (%zu / %zu size, raw uav counter %s).\n\0no_descriptor_heap\0"));
+        assert!(!reads_descriptor_heap(b"PROTON_VKD3D_DESCRIPTOR_HEA"));
+        assert!(!reads_descriptor_heap(b""));
     }
 
     #[test]

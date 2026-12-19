@@ -172,9 +172,9 @@ pub struct Config {
     /// Linux: the Proton folder to start with (empty: the one linux::find_proton finds).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub linux_proton: String,
-    /// Linux: PROTON_VKD3D_DESCRIPTOR_HEAP=1 on every start.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub linux_descriptor_heap: bool,
+    /// Linux: PROTON_VKD3D_DESCRIPTOR_HEAP=1 on every start, or never from the launcher (none: where `linux::identify` finds that it is needed).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linux_descriptor_heap: Option<bool>,
     /// What a later version keeps here and this one does not know: handed back as it was.
     #[serde(flatten)]
     pub later: BTreeMap<String, serde_json::Value>,
@@ -202,7 +202,7 @@ impl Default for Config {
             close_to_game: false,
             news_seen: String::new(),
             linux_proton: String::new(),
-            linux_descriptor_heap: false,
+            linux_descriptor_heap: None,
             later: BTreeMap::new(),
         }
     }
@@ -387,11 +387,15 @@ mod tests {
     }
 
     #[test]
-    fn should_leave_the_descriptor_heap_off_and_write_it_only_when_on() {
-        assert!(!Config::default().linux_descriptor_heap);
+    fn should_leave_the_descriptor_heap_to_the_launcher_until_the_player_chooses() {
+        assert_eq!(Config::default().linux_descriptor_heap, None);
         assert!(!serde_json::to_string(&Config::default()).unwrap().contains("linux_descriptor_heap"));
-        let c: Config = serde_json::from_str(r#"{"linux_descriptor_heap": true}"#).unwrap();
-        assert!(c.linux_descriptor_heap && c.later.is_empty());
-        assert!(serde_json::to_string(&c).unwrap().contains(r#""linux_descriptor_heap":true"#));
+        for (text, choice) in [(r#""linux_descriptor_heap":true"#, true), (r#""linux_descriptor_heap":false"#, false)] {
+            let c: Config = serde_json::from_str(&format!("{{{text}}}")).unwrap();
+            assert!(c.linux_descriptor_heap == Some(choice) && c.later.is_empty());
+            assert!(serde_json::to_string(&c).unwrap().contains(text));
+        }
+        let c: Config = serde_json::from_str(r#"{"linux_descriptor_heap": null}"#).unwrap();
+        assert_eq!(c.linux_descriptor_heap, None, "the window's Automatic");
     }
 }
