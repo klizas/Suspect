@@ -12,7 +12,7 @@ The [v1.2.0 checks](../TEST_RESULTS.md#v120) cover startup, SDR output and modul
 | **Story mode menu** | Module loading | Open F2 in story mode, try keyboard and controller input, and verify that opting out of Rich Presence clears the integration. |
 | **Texture streaming** | `Single sessions` | Repeat the same route at least three times per build. Keep the save, settings and stutter threshold fixed. |
 | **Frame generation at 3× or higher** | `Untested by the team` | GPU, driver, active multiplier, rendered FPS, displayed FPS and visible artifacts. |
-| **Linux compatibility** | `Setup details needed` | Distribution, driver, compatibility layer and steps from installation to gameplay. |
+| **Linux compatibility** | `Experimental launcher, no results yet` | Distribution, NVIDIA driver, Proton build, launcher commit and the **Descriptor heap** setting. Steps from installation to gameplay, and the kernel's [`Xid` lines](TROUBLESHOOTING.md#the-graphics-device-was-lost-on-linux) after a lost graphics device. |
 | **Long sessions** | `More runs needed` | Duration, memory use over time, audio, controller behavior and any reproducible stalls. |
 
 ## Share a result

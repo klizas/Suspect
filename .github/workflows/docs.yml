@@ -6,6 +6,7 @@ on:
     paths: &paths
       - '*.md'
       - 'docs/**'
+      - 'launcher/linux/*.md'
       - '.github/**'
   pull_request:
     paths: *paths
@@ -33,4 +34,4 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/spelling"
           "$RUNNER_TEMP/spelling/bin/python" -I -m pip install --only-binary=:all: --require-hashes --no-deps -r .github/ci/spelling.txt
           # Keep the link check above bilingual. These guides are written in Spanish.
-          "$RUNNER_TEMP/spelling/bin/codespell" --check-filenames --skip='LEEME.md,docs/GUIA.md,docs/CAMBIOS-*.md' *.md docs/*.md .github/PULL_REQUEST_TEMPLATE.md .github/ISSUE_TEMPLATE/*.yml
+          "$RUNNER_TEMP/spelling/bin/codespell" --check-filenames --skip='LEEME.md,docs/GUIA.md,docs/CAMBIOS-*.md' *.md docs/*.md launcher/linux/*.md .github/PULL_REQUEST_TEMPLATE.md .github/ISSUE_TEMPLATE/*.yml

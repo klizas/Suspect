@@ -35,6 +35,10 @@ The engine applies the optional NIS filter after upscaling. RCAS is the default 
 
 On a multi-monitor PC, check that the game window is on the intended display. A bright or washed-out image can result from an HDR mismatch. Check HDR in Windows for that display and restart the game before changing brightness controls. [Read the v1.2.0 checks](../TEST_RESULTS.md#v120).
 
+## Linux
+
+The [Linux launcher](../launcher/linux/README.md) runs the same Windows engine through Proton and needs the same NVIDIA GPU as on Windows. Linux support is experimental: releases are tested on Windows only. The Linux launcher has no NVIDIA driver profile. Its guide lists [what is untested under Proton](../launcher/linux/README.md#limitations).
+
 ---
 
 [Installation](INSTALLATION.md) · [Español](GUIA.md) · [Launcher gallery](GALLERY.md)

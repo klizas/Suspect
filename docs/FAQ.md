@@ -8,7 +8,7 @@
 
 [Upgrade](#how-do-i-upgrade-from-v110) · [First person](#how-do-i-get-back-to-third-person) · [Send logs](#how-do-i-send-a-session-report) · [First launch](#why-is-the-first-launch-taking-so-long) · [CPU cores](#should-i-limit-the-game-to-p-cores) · [FPS](#why-do-the-fps-counters-differ) · [Discord](#what-does-discord-show)
 
-[Steam](#can-i-start-from-steam-or-the-desktop) · [Languages](#how-do-i-change-the-language) · [Saves](#will-i-lose-my-saves-when-i-upgrade) · [Shortcuts](#where-are-the-in-game-controls) · [8 GB cards](#which-performance-profile-should-i-pick-on-an-8-gb-card) · [Updates](#does-the-launcher-update-itself)
+[Steam](#can-i-start-from-steam-or-the-desktop) · [Languages](#how-do-i-change-the-language) · [Saves](#will-i-lose-my-saves-when-i-upgrade) · [Shortcuts](#where-are-the-in-game-controls) · [8 GB cards](#which-performance-profile-should-i-pick-on-an-8-gb-card) · [Updates](#does-the-launcher-update-itself) · [Linux](#can-i-play-on-linux)
 
 ## How do I upgrade from v1.1.0?
 
@@ -49,6 +49,8 @@ Complete setup and play once from the launcher. For a desktop shortcut, use **Se
 
 When shaders need preparation, the launcher opens to show progress and starts the game afterward. If the Steam overlay causes problems, disable it for that shortcut.
 
+On Linux, the **Play** action of the launcher's applications menu entry starts the game without the launcher window. To add the game to Steam, close Steam, then press **Settings → Start without the launcher → Add to Steam**.
+
 ## How do I change the language?
 
 Open Settings to select a language. The 13 choices are English, Spanish, French, Brazilian Portuguese, Russian, German, Romanian, Arabic, Italian, Turkish, Polish, Simplified Chinese and Japanese. Eleven translations received one review pass after machine translation. For wording corrections, include the screen, language and suggested text.
@@ -82,6 +84,10 @@ Choose **Settings → Game → Show on Discord → Off** before playing to disab
 ## Does the FSR provider change DLSS?
 
 Changing the FSR provider leaves DLSS unchanged. **Official FSR** is the default. The optional **FSR 4 INT8** provider is an unsigned and uncertified modification from fsr4xyz. [Review the limitations and rollback instructions](COMPATIBILITY.md#fsr-providers).
+
+## Can I play on Linux?
+
+Yes, with the experimental Linux launcher. Releases are tested on Windows only and include no Linux executable, so you build the launcher from source. It runs the Windows engine through Proton with umu-launcher. Follow [Installation → Linux](INSTALLATION.md#linux). To update it, pull the repository and run the install script again, as the [Linux launcher guide](../launcher/linux/README.md#update) shows. If the game does not start, see [Troubleshooting](TROUBLESHOOTING.md#the-game-will-not-start-on-linux).
 
 ---
 

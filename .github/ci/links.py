@@ -45,7 +45,7 @@ def check(source, link):
 for name in sorted(tracked):
     if name.startswith("docs/") and name.endswith(".svg"):
         ET.parse(name)
-    if not name.endswith(".md") or ("/" in name and not name.startswith("docs/")):
+    if not name.endswith(".md") or ("/" in name and not name.startswith(("docs/", "launcher/linux/"))):
         continue
     page = Path(name)
     text = re.sub(r"^```.*?^```", "", page.read_text(encoding="utf-8"), flags=re.M | re.S)
