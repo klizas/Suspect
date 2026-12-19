@@ -145,9 +145,10 @@ pub fn drop_engine_lines(log: &Path) {
     let done = (|| -> std::io::Result<()> {
         let mut from = BufReader::new(std::fs::File::open(log)?);
         let mut to = BufWriter::new(std::fs::File::create(&part)?);
-        let mut line = Vec::new();
+        let (mut line, mut engine) = (Vec::new(), false);
         while from.read_until(b'\n', &mut line)? > 0 {
-            if !platform::engine_line(&line) {
+            engine = platform::engine_part(&line, engine);
+            if !engine {
                 to.write_all(&line)?;
             }
             line.clear();
@@ -496,7 +497,7 @@ mod tests {
         assert_eq!(serde_json::to_value(view).unwrap(), serde_json::json!({ "found": true, "name": "GE-Proton11-19", "path": "/home/a/x", "chosen": false, "old": true }));
     }
 
-    const PROTON_LOG: &[u8] = b"INFO: umu-launcher version 1.2.9\n\x1b[2m2026-12-19T02:45:56.765165Z\x1b[0m \x1b[32m INFO\x1b[0m bogdy: start\nProtonFixes[12345] INFO: Running protonfix\n2026-12-19T02:45:56.765183Z  INFO bogdy: start\n0128:err:module:import_dll Library \xff\xfe.dll not found\nthread 'main' panicked at src/main.rs:1:2";
+    const PROTON_LOG: &[u8] = b"INFO: umu-launcher version 1.2.9\n\x1b[2m2026-12-19T02:45:56.765165Z\x1b[0m \x1b[32m INFO\x1b[0m bogdy: start\nProtonFixes[12345] INFO: Running protonfix\n2026-12-19T02:45:56.765183Z ERROR bogdy_gpu::host: device removed\n  the seconds before:\n  -15 s: 41.2 fps\n  -1 s: 0.0 fps\n0128:err:module:import_dll Library \xff\xfe.dll not found\n  1 0x000000014000abcd in victory-suspect\nthread 'main' panicked at src/main.rs:1:2";
 
     #[test]
     fn should_keep_only_what_umu_proton_and_wine_said_in_the_proton_log() {
@@ -504,7 +505,7 @@ mod tests {
         let log = s.0.root.join("x-runtime.log.proton.log");
         std::fs::write(&log, PROTON_LOG).unwrap();
         drop_engine_lines(&log);
-        let want = b"INFO: umu-launcher version 1.2.9\nProtonFixes[12345] INFO: Running protonfix\n0128:err:module:import_dll Library \xff\xfe.dll not found\nthread 'main' panicked at src/main.rs:1:2";
+        let want = b"INFO: umu-launcher version 1.2.9\nProtonFixes[12345] INFO: Running protonfix\n0128:err:module:import_dll Library \xff\xfe.dll not found\n  1 0x000000014000abcd in victory-suspect\nthread 'main' panicked at src/main.rs:1:2";
         assert_eq!(std::fs::read(&log).unwrap(), want);
         assert_eq!(std::fs::read_dir(&s.0.root).unwrap().count(), 1, "no temporary file left");
     }

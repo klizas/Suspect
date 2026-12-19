@@ -6,7 +6,8 @@ use crate::frametimes::Stats;
 use crate::home::{self, Home};
 use crate::logscan::Summary;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, SystemTime};
 
 pub const MOST: usize = 300;
 
@@ -62,11 +63,65 @@ pub fn save(home: &Home, all: &[Session]) -> Result<(), String> {
     home::write_atomic(&file(home), serde_json::to_string(all).map_err(|e| e.to_string())?.as_bytes())
 }
 
-/// Forgets sessions (an empty list: all of them). The logs stay until they are cleaned.
+/// Forgets sessions (an empty list: all of them). Their logs go at a later start ([`prune_logs`]).
 pub fn forget(home: &Home, ids: &[u64]) -> Result<(), String> {
     let mut all = load(home);
     all.retain(|s| !ids.is_empty() && !ids.contains(&s.id));
     save(home, &all)
+}
+
+/// Logs changed within this stay: another launcher window may be starting the engine with them.
+const QUIET: Duration = Duration::from_secs(3600);
+
+/// The logs the kept sessions name; `None` when the file is there but cannot be read.
+fn named_logs(home: &Home) -> Option<BTreeSet<String>> {
+    match std::fs::read(file(home)) {
+        Ok(bytes) => serde_json::from_slice::<Vec<Session>>(&bytes).ok().map(|all| all.into_iter().map(|s| s.log).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeSet::new()),
+        Err(_) => None,
+    }
+}
+
+/// The files of `logs` that may go: the launcher's own logs and the files beside them, when no kept
+/// session names the log, a report would not take it and nothing of it changed for [`QUIET`].
+fn unused(files: &[(String, SystemTime)], named: &BTreeSet<String>, now: SystemTime) -> Vec<String> {
+    let mut logs: BTreeMap<&str, (Option<SystemTime>, SystemTime, Vec<&str>)> = BTreeMap::new();
+    for (name, at) in files {
+        let Some(log) = crate::engine::log_of(name) else { continue };
+        let (own, last, names) = logs.entry(log).or_insert((None, *at, Vec::new()));
+        if name == log {
+            *own = Some(*at);
+        }
+        *last = (*last).max(*at);
+        names.push(name);
+    }
+    let mut newest: Vec<(SystemTime, &str)> = logs.iter().filter_map(|(log, (own, _, _))| Some(((*own)?, *log))).collect();
+    newest.sort_by(|a, b| b.cmp(a));
+    let reported: BTreeSet<&str> = [("-runtime.log", crate::report::RUNS), ("-prepare.log", crate::report::PREPARATIONS)]
+        .into_iter()
+        .flat_map(|(end, most)| newest.iter().filter(move |(_, log)| log.ends_with(end)).take(most).map(|(_, log)| *log))
+        .collect();
+    logs.into_iter()
+        .filter(|(log, (_, last, _))| !named.contains(*log) && !reported.contains(log) && now.duration_since(*last).is_ok_and(|d| d >= QUIET))
+        .flat_map(|(_, (_, _, names))| names.into_iter().map(str::to_string))
+        .collect()
+}
+
+/// Before a start: removes the logs [`unused`] names. A file that cannot go stays, and nothing goes
+/// while the sessions cannot be read.
+pub fn prune_logs(home: &Home) {
+    let Some(named) = named_logs(home) else { return };
+    let (dir, now) = (home.logs(), SystemTime::now());
+    let files: Vec<(String, SystemTime)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.metadata().and_then(|m| m.modified()).unwrap_or(now))))
+        .collect();
+    for name in unused(&files, &named, now) {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
 }
 
 /// Reads a finished run into a session and keeps it.
@@ -192,6 +247,92 @@ mod tests {
         assert_eq!(c.different, [("upscaler".to_string(), "dlss".to_string(), "off".to_string())]);
         assert!(c.same_engine && !c.same_driver);
         assert!(!c.lines.iter().any(|l| l.key == "gpu_ms"), "not measured: not listed");
+    }
+
+    const BESIDE: [&str; 5] = [".stdout.log", ".proton.log", ".launch.json", ".exit.json", ".frames.txt"];
+
+    fn run(n: u32) -> String {
+        format!("20261201-120000-000-{n:08x}-runtime.log")
+    }
+
+    fn preparation(n: u32) -> String {
+        format!("20261201-120000-000-{n:08x}-prepare.log")
+    }
+
+    fn with_files(log: &str, ends: &[&str], at: SystemTime) -> Vec<(String, SystemTime)> {
+        ends.iter().map(|end| (format!("{log}{end}"), at)).collect()
+    }
+
+    #[test]
+    fn should_let_go_only_of_the_logs_no_session_report_or_start_needs() {
+        let now = SystemTime::now();
+        let days = |d: u64| now - Duration::from_secs(d * 86_400);
+        let minutes = |m: u64| now - Duration::from_secs(m * 60);
+        let whole = [&[""][..], &BESIDE[..]].concat();
+        let mut files = Vec::new();
+        for (n, d) in [(1, 10), (2, 9), (4, 3), (5, 2), (6, 1)] {
+            files.extend(with_files(&run(n), &whole, days(d)));
+        }
+        files.extend(with_files(&run(3), &[""], days(8)));
+        files.extend(with_files(&run(7), &[".frames.txt"], days(7)));
+        files.extend(with_files(&run(8), &[".frames.txt"], days(7)));
+        files.extend(with_files(&run(9), &[".launch.json"], minutes(1)));
+        files.extend(with_files(&run(10), &[""], days(6)));
+        files.extend(with_files(&run(10), &[".proton.log"], minutes(10)));
+        files.extend(with_files(&preparation(1), &["", ".stdout.log", ".proton.log"], days(5)));
+        files.extend(with_files(&preparation(2), &["", ".stdout.log", ".proton.log"], days(4)));
+        let others = ["gpu-hang-dred-next.txt", "crash.dmp", "x-runtime.log", "20261213-170000-runtime.log", "20261201-120000-000-0000000A-runtime.log"];
+        files.extend(others.iter().map(|n| (n.to_string(), days(30))));
+        files.extend(with_files(&run(2), &[".launch.4242-0.part", ".bak"], days(30)));
+        let named: BTreeSet<String> = [run(1), run(8)].into();
+        let mut gone = unused(&files, &named, now);
+        gone.sort();
+        let mut want: Vec<String> = whole.iter().map(|end| format!("{}{end}", run(2))).collect();
+        want.extend([run(3), format!("{}.frames.txt", run(7))]);
+        want.extend(["", ".stdout.log", ".proton.log"].map(|end| format!("{}{end}", preparation(1))));
+        want.sort();
+        assert_eq!(gone, want, "the session's run, the newest three runs and preparation, and what changed in the last hour stay");
+        assert!(unused(&files, &BTreeSet::new(), now).contains(&run(1)), "forgotten: its logs may go");
+    }
+
+    fn put(home: &Home, name: &str, days_old: u64) {
+        let path = home.logs().join(name);
+        std::fs::write(&path, name).unwrap();
+        let at = SystemTime::now() - Duration::from_secs(days_old * 86_400);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+    }
+
+    fn left(home: &Home) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(home.logs()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn should_prune_the_logs_folder_and_nothing_while_the_sessions_cannot_be_read() {
+        let s = Scratch::new("prune-logs");
+        std::fs::create_dir_all(s.0.logs()).unwrap();
+        for (n, d) in [(1, 10), (2, 9), (3, 3), (4, 2), (5, 1)] {
+            put(&s.0, &run(n), d);
+            put(&s.0, &format!("{}.frames.txt", run(n)), d);
+        }
+        put(&s.0, "gpu-hang-dred-next.txt", 30);
+        std::fs::create_dir_all(s.0.logs().join(format!("{}.exit.json", run(2)))).unwrap();
+        let everything = left(&s.0);
+        std::fs::create_dir_all(s.0.launcher()).unwrap();
+        std::fs::write(file(&s.0), "[{").unwrap();
+        prune_logs(&s.0);
+        assert_eq!(left(&s.0), everything, "which logs the sessions name is not known");
+        assert!(file(&s.0).exists(), "setting the file aside is for load");
+        save(&s.0, &[Session { log: run(1), ..Session::default() }]).unwrap();
+        prune_logs(&s.0);
+        let mut want = everything.clone();
+        want.retain(|n| !n.starts_with(&run(2)) || n.ends_with(".exit.json"));
+        assert_eq!(left(&s.0), want, "a folder is never a log");
+        std::fs::remove_file(file(&s.0)).unwrap();
+        prune_logs(&s.0);
+        want.retain(|n| !n.starts_with(&run(1)));
+        assert_eq!(left(&s.0), want, "no session names it any more");
     }
 
     #[test]

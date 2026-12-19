@@ -181,6 +181,12 @@ pub fn engine_line(line: &[u8]) -> bool {
     matches!(rest.first(), Some(b'Z' | b'+' | b'-'))
 }
 
+/// Whether `line` is the engine's, given whether the line before it was: a line with its time, or one
+/// indented two spaces right below one of the engine's, as its long reports go on (written in one piece).
+pub fn engine_part(line: &[u8], after_engine: bool) -> bool {
+    engine_line(line) || (after_engine && line.starts_with(b"  "))
+}
+
 /// Folders pressure-vessel's container shows without being asked.
 const SEEN: [&str; 9] = ["/home/", "/usr/", "/run/", "/tmp/", "/nix/", "/etc/", "/dev/", "/sys/", "/proc/"];
 
@@ -673,6 +679,39 @@ mod tests {
         ] {
             assert!(!engine_line(other), "{}", String::from_utf8_lossy(other));
         }
+    }
+
+    #[test]
+    fn should_take_the_engine_report_that_goes_on_below_its_line_and_nothing_else() {
+        let printed: [&[u8]; 17] = [
+            b"  indented before any line of the engine\n",
+            b"\x1b[2m2026-12-19T23:48:01.123456Z\x1b[0m \x1b[31mERROR\x1b[0m \x1b[2mbogdy_gpu::host\x1b[0m\x1b[2m:\x1b[0m queue: device removed: 0x887A0006\n",
+            b"  removal summary: reason 0x887A0006 DXGI_ERROR_DEVICE_HUNG\n",
+            b"  the seconds before:\n",
+            b"  -15 s: 41.2 fps, 24.3 ms a frame, card busy 97%, waiting for it 0.4 ms\n",
+            b"  -1 s: 0.0 fps, 0.0 ms a frame, card busy 0%, waiting for it 0.0 ms; no debug layer messages\n",
+            b"85459.020:01a4:01a8:info:vkd3d-proton:d3d12_device_report_fault: Device lost observed\n",
+            b"  1 0x000000014000abcd in victory-suspect (+0xabcd)\n",
+            b"2026-12-19T23:48:07.000001Z ERROR bogdy_gpu::host: device removal: the process ends in 6 s\n",
+            b"wine: Unhandled page fault on read access to 0000000000000000\n",
+            b"2026-12-19T23:48:08Z  INFO bogdy: exit\n",
+            b" rip:000000014000abcd rsp:000000000011f8a0\n",
+            b"2026-12-19T23:48:08Z  INFO bogdy: exit\n",
+            b"\tat a tab\n",
+            b"2026-12-19T23:48:08Z  INFO bogdy: exit\n",
+            b"\n",
+            b"  after an empty line\n",
+        ];
+        let mut engine = false;
+        let kept: Vec<&[u8]> = printed
+            .into_iter()
+            .filter(|line| {
+                engine = engine_part(line, engine);
+                !engine
+            })
+            .collect();
+        let want = [0, 6, 7, 9, 11, 13, 15, 16].map(|i| printed[i]);
+        assert_eq!(String::from_utf8_lossy(&kept.concat()), String::from_utf8_lossy(&want.concat()));
     }
 
     #[test]

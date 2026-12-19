@@ -796,6 +796,25 @@ fn log_name(end: &str) -> String {
     format!("{}-{ms:03}-{id:08x}-{end}", crate::storage::stamp(now))
 }
 
+/// What a log of [`log_name`] has beside it ([`with_end`]).
+const BESIDE: [&str; 5] = [".stdout.log", ".proton.log", ".launch.json", ".exit.json", ".frames.txt"];
+
+/// The log a file of `logs` is or is beside, for the names [`log_name`] gives only.
+pub fn log_of(file: &str) -> Option<&str> {
+    const SHAPE: &[u8; 29] = b"00000000-000000-000-ffffffff-";
+    let head = file.as_bytes().get(..SHAPE.len())?;
+    if !head.iter().zip(SHAPE).all(|(&b, &s)| match s {
+        b'0' => b.is_ascii_digit(),
+        b'f' => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        _ => b == s,
+    }) {
+        return None;
+    }
+    let end = ["runtime.log", "prepare.log"].into_iter().find(|e| file[SHAPE.len()..].starts_with(e))?;
+    let (log, beside) = file.split_at(SHAPE.len() + end.len());
+    (beside.is_empty() || BESIDE.contains(&beside)).then_some(log)
+}
+
 /// The preparation's progress in one line of its output.
 pub fn progress_of(line: &str) -> Option<(&'static str, u64, u64)> {
     let line = line.trim();
@@ -966,6 +985,7 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     if running_game() == "suspect" {
         return Err("running".into());
     }
+    crate::sessions::prune_logs(home);
     let saves = crate::saves::places(&home.root);
     crate::saves::backup_before_version(&saves, &start.tag, home::now())?;
     first_settings(home, &start.root, pc)?;
@@ -1249,6 +1269,37 @@ mod tests {
     #[test]
     fn should_keep_the_engine_log_as_stderr_on_windows() {
         assert_eq!(stderr_log(Path::new(r"C:\l\x-runtime.log")), PathBuf::from(r"C:\l\x-runtime.log"));
+    }
+
+    #[test]
+    fn should_know_the_launchers_own_log_names_and_no_other() {
+        for end in ["runtime.log", "prepare.log"] {
+            let log = log_name(end);
+            assert_eq!(log_of(&log), Some(log.as_str()));
+            for beside in [".stdout.log", ".proton.log", ".launch.json", ".exit.json", ".frames.txt"] {
+                assert_eq!(log_of(&format!("{log}{beside}")), Some(log.as_str()), "{log}{beside}");
+            }
+        }
+        let log = "20261219-234747-123-0a1b2c3d-runtime.log";
+        assert_eq!(log_of(log), Some(log));
+        for other in [
+            "gpu-hang-dred-next.txt",
+            "crash.dmp",
+            "20261213-170000-runtime.log",
+            "x-runtime.log",
+            "20261219-234747-123-0A1B2C3D-runtime.log",
+            "20261219-234747-123-0a1b2c3-runtime.log",
+            "20261219-234747-123-0a1b2c3d-other.log",
+            "20261219-234747-123-0a1b2c3d-runtime.log.bak",
+            "20261219-234747-123-0a1b2c3d-runtime.log.launch.4242-0.part",
+            "20261219-234747-123-0a1b2c3d-runtime.log.proton.log.4242.part",
+            "20261219-234747-123-0a1b2c3d-runtime.log.proton.log.frames.txt",
+            "20261219-234747-123-0a1b2c3d-runtime.logx",
+            "20261219-23474é-123-0a1b2c3d-runtime.log",
+            "",
+        ] {
+            assert_eq!(log_of(other), None, "{other}");
+        }
     }
 
     #[cfg(windows)]
