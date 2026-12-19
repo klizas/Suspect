@@ -787,6 +787,7 @@ async fn log_problems() -> Answer<Option<LogTail>> {
 struct UpdateView {
     manifest: update::Manifest,
     launcher_newer: bool,
+    launcher_to_build: bool,
 }
 
 #[tauri::command]
@@ -795,13 +796,24 @@ async fn update_check() -> Answer<UpdateView> {
     let cfg = Config::load(&home);
     let manifest = update::fetch(&home, &cfg.channel).await?;
     let launcher_newer = launcher_newer(&manifest);
+    let launcher_to_build = launcher_to_build(&manifest);
     *held(&MANIFEST) = Some(manifest.clone());
-    Ok(UpdateView { manifest, launcher_newer })
+    Ok(UpdateView { manifest, launcher_newer, launcher_to_build })
+}
+
+/// The manifest names a launcher newer than this one.
+fn newer_launcher_published(m: &update::Manifest) -> bool {
+    m.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION))
 }
 
 /// A newer launcher to install: the published one is a Windows program.
 fn launcher_newer(m: &update::Manifest) -> bool {
-    cfg!(windows) && m.launcher.as_ref().is_some_and(|l| engine::version_key(&l.version) > engine::version_key(VERSION))
+    cfg!(windows) && newer_launcher_published(m)
+}
+
+/// Linux: a newer launcher to build from the repository with `launcher/linux/install.sh`, never downloaded.
+fn launcher_to_build(m: &update::Manifest) -> bool {
+    cfg!(target_os = "linux") && newer_launcher_published(m)
 }
 
 #[derive(Serialize, Clone)]
@@ -1245,6 +1257,15 @@ mod tests {
         let m = update::Manifest { launcher: Some(update::Release { version: "99.0.0".into(), ..Default::default() }), ..Default::default() };
         assert_eq!(launcher_newer(&m), cfg!(windows));
         assert!(!launcher_newer(&update::Manifest::default()));
+    }
+
+    #[test]
+    fn should_tell_a_linux_player_to_build_a_newer_launcher() {
+        let newer = update::Manifest { launcher: Some(update::Release { version: "99.0.0".into(), ..Default::default() }), ..Default::default() };
+        assert_eq!(launcher_to_build(&newer), cfg!(target_os = "linux"));
+        assert!(!(launcher_to_build(&newer) && launcher_newer(&newer)), "one offer at a time");
+        let same = update::Manifest { launcher: Some(update::Release { version: VERSION.into(), ..Default::default() }), ..Default::default() };
+        assert!(!launcher_to_build(&same) && !launcher_to_build(&update::Manifest::default()));
     }
 
     #[test]

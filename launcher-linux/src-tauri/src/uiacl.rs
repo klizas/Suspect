@@ -127,7 +127,7 @@ fn the_guards_catch_the_040_mistakes() {
 }
 
 const I18N: &str = include_str!("../../ui/i18n.js");
-const LINUX_TEXTS: &[&str] = &["c_umu", "c_proton", "c_proton_ok", "c_proton_low", "c_compiler", "c_compiler_ok", "c_cabextract", "stage_compiler", "e_no_umu", "e_no_proton", "e_compiler_failed", "e_wine_path", "s_lang_system", "descriptor_heap", "descriptor_heap_sub", "descriptor_heap_unused", "ad_descriptor_heap", "mfg_unchecked", "nav_proton", "stage_proton", "e_launcher_old_linux", "e_not_proton", "proton_row", "proton_found", "proton_chosen", "proton_none", "proton_auto", "proton_note", "sc_steam_add", "sc_steam_sub_linux", "sc_steam_added", "sc_steam_updated", "e_steam_running", "e_no_steam_account", "e_steam_changed", "e_steam_unreadable", "e_steam_appid_taken", "e_steam_path"];
+const LINUX_TEXTS: &[&str] = &["c_umu", "c_proton", "c_proton_ok", "c_proton_low", "c_compiler", "c_compiler_ok", "c_cabextract", "stage_compiler", "e_no_umu", "e_no_proton", "e_compiler_failed", "e_wine_path", "s_lang_system", "descriptor_heap", "descriptor_heap_sub", "descriptor_heap_unused", "ad_descriptor_heap", "mfg_unchecked", "nav_proton", "stage_proton", "e_launcher_old_linux", "v_launcher_new_linux", "e_not_proton", "proton_row", "proton_found", "proton_chosen", "proton_none", "proton_auto", "proton_note", "sc_steam_add", "sc_steam_sub_linux", "sc_steam_added", "sc_steam_updated", "e_steam_running", "e_no_steam_account", "e_steam_changed", "e_steam_unreadable", "e_steam_appid_taken", "e_steam_path"];
 
 #[test]
 fn every_linux_text_is_there_in_both_languages() {

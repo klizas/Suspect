@@ -805,7 +805,7 @@ PAGES.versions = async () => {
       fresh.map((e) => h('div', { class: 'opt' }, h('div', null, h('div', { class: 'name' }, e.tag), h('div', { class: 'hint' }, words(e.notes) || bytes(e.size))), btn(say('v_install'), () => get('engine_install', { tag: e.tag }, e.tag), 'primary', { disabled: !!S.down }))),
       m && !fresh.length && h('p', { class: 'note' }, say('v_up_to_date')), S.updateError && h('p', { class: 'badt' }, S.updateError), downPanel(), h('div', { style: 'margin-top:14px' }, btn(say('v_check'), async () => { await checkUpdates(); draw(); }))],
     ),
-    h('section', { class: 'panel spread' }, h('div', null, h('h2', null, say('v_launcher')), h('p', { class: 'sub' }, S.update?.launcher_newer ? say('v_launcher_new', m.launcher.version) : say('v_launcher_now', b.version))), S.update?.launcher_newer && btn(say('v_update'), () => get('launcher_update', {}, say('v_launcher')), 'primary', { disabled: !!S.down })))];
+    h('section', { class: 'panel spread' }, h('div', null, h('h2', null, say('v_launcher')), h('p', { class: 'sub' }, S.update?.launcher_newer ? say('v_launcher_new', m.launcher.version) : S.update?.launcher_to_build ? say('v_launcher_new_linux', m.launcher.version) : say('v_launcher_now', b.version))), S.update?.launcher_newer && btn(say('v_update'), () => get('launcher_update', {}, say('v_launcher')), 'primary', { disabled: !!S.down })))];
 };
 
 // ---- diagnostics ----
@@ -1055,7 +1055,7 @@ const ORDER = ['play', 'graphics', 'nvidia', 'proton', 'performance', 'mods', 'b
 
 function nav() {
   const news = S.update?.manifest.news?.[0];
-  const dots = { versions: S.update && (S.update.launcher_newer || S.update.manifest.engines.some((e) => !S.boot.engines.some((i) => i.tag === e.tag))), news: news && cfg().news_seen !== news.id };
+  const dots = { versions: S.update && (S.update.launcher_newer || S.update.launcher_to_build || S.update.manifest.engines.some((e) => !S.boot.engines.some((i) => i.tag === e.tag))), news: news && cfg().news_seen !== news.id };
   const c = S.boot.pc.card;
   $('nav').replaceChildren(...ORDER.filter((p) => p !== 'proton' || S.boot.os === 'linux').flatMap((p) => [h('button', { type: 'button', 'data-view': p, 'aria-label': say(`nav_${p}`), title: say(`nav_${p}`), 'aria-current': p === S.page ? 'page' : null, onclick: () => go(p) }, icon(p), h('span', null, say(`nav_${p}`)), dots[p] && h('i', { class: 'dot' })),
     p === 'discord' && languageSelect({ class: 'nav-lang', 'aria-label': say('s_language'), title: say('s_language') })].filter(Boolean)),
