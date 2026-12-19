@@ -42,7 +42,7 @@ Linux support is experimental: releases are tested on Windows only. The release 
 
 The Linux launcher has no self-update or NVIDIA driver profile. To update it, pull the repository and run the install script again.
 
-For a setup problem, [report your configuration](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the distribution, GPU driver, compatibility layer and version, and the step that failed.
+For a setup problem, check [Troubleshooting](TROUBLESHOOTING.md#the-game-will-not-start-on-linux) first. If that does not help, [report your configuration](https://github.com/DKSus17/Suspect/issues/new?template=01-bug-report.yml) with the distribution, GPU driver, compatibility layer and version, and the step that failed.
 
 ## Upgrade or switch engines
 

@@ -28,6 +28,10 @@ Only one frame generator runs at a time. The optional MFG Unlocker is unofficial
 
 The launcher supports 21:9 and 32:9 displays. Review output resolution and ultrawide settings under **Graphics** before comparing frame rates.
 
+## Linux
+
+The [Linux launcher](../launcher/linux/README.md) runs the same Windows engine through Proton and needs the same NVIDIA GPU as on Windows. Linux support is experimental: releases are tested on Windows only. The Linux launcher has no NVIDIA driver profile. Its guide lists [what is untested under Proton](../launcher/linux/README.md#limitations).
+
 ---
 
 [← All guides](README.md) &nbsp; · &nbsp; [Launcher gallery →](GALLERY.md)
