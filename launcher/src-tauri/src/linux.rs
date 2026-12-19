@@ -254,16 +254,33 @@ pub fn ready(home: &Home, cfg: &Config, pc: &Pc, start: &mut Start, say: &dyn Fn
 /// Adds what changes the pipelines under Proton: the descriptor heap setting, the Proton build and the driver.
 pub fn identify(cfg: &Config, start: &mut Start) -> Option<ProtonPick> {
     let proton = find_proton(&env, &cfg.linux_proton)?;
-    let nvidia = std::fs::read_to_string("/proc/driver/nvidia/version").ok();
+    let nvidia = nvidia_version();
     identify_with(start, &proton, cfg.linux_descriptor_heap, &env, nvidia.as_deref());
     Some(proton)
 }
 
-fn identify_with(start: &mut Start, proton: &ProtonPick, heap: bool, env: Lookup, nvidia: Option<&str>) {
+const VKD3D_LIBRARY: &str = "files/lib/wine/vkd3d-proton/x86_64-windows/d3d12core.dll";
+
+/// Whether a start with this Proton runs without VK_EXT_descriptor_heap unless the variable keeps it: NVIDIA's driver, and a vkd3d-proton that reads the variable.
+fn turns_heap_off(proton: &Path, nvidia: bool) -> bool {
+    nvidia && std::fs::read(proton.join(VKD3D_LIBRARY)).is_ok_and(|library| platform::reads_descriptor_heap(&library))
+}
+
+fn nvidia_version() -> Option<String> {
+    std::fs::read_to_string("/proc/driver/nvidia/version").ok()
+}
+
+/// Whether the descriptor heap setting changes the game on this PC, for the Proton page.
+pub fn heap_used(cfg: &Config) -> bool {
+    find_proton(&env, &cfg.linux_proton).is_some_and(|proton| turns_heap_off(&proton.path, nvidia_version().is_some()))
+}
+
+fn identify_with(start: &mut Start, proton: &ProtonPick, heap: Option<bool>, env: Lookup, nvidia: Option<&str>) {
     let version = std::fs::read_to_string(proton.path.join("version")).ok();
     start.runtime = platform::proton_build(version.as_deref(), &proton.name);
     start.driver = nvidia.and_then(platform::nvidia_driver).unwrap_or_default();
-    if let Some((k, v)) = platform::descriptor_heap(heap, env) {
+    let turned_off = heap.is_none() && turns_heap_off(&proton.path, nvidia.is_some());
+    if let Some((k, v)) = platform::descriptor_heap(heap, turned_off, env) {
         start.settings.insert(k.clone(), v.clone());
         start.env.insert(k, v);
     }
@@ -543,9 +560,9 @@ mod tests {
         let env = |_: &str| None;
         let mut window = start.clone();
         let nvidia = Some("NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  580.95.05  Release Build\n");
-        identify_with(&mut window, &pick, false, &env, nvidia);
+        identify_with(&mut window, &pick, None, &env, nvidia);
         let mut play = start.clone();
-        identify_with(&mut play, &pick, false, &env, nvidia);
+        identify_with(&mut play, &pick, None, &env, nvidia);
         let prefix = s.0.root.join("proton");
         let wine = WineStart { prefix: &prefix, proton: &tool, install: &start.root, card: None, folders: &[] };
         play.env.extend(platform::wine_env(&wine, &env));
@@ -554,26 +571,43 @@ mod tests {
         assert_eq!(window.runtime, "1797275376 GE-Proton11-19");
         assert_eq!(window.driver, "580.95.05");
         let mut no_nvidia = start.clone();
-        identify_with(&mut no_nvidia, &pick, false, &env, None);
+        identify_with(&mut no_nvidia, &pick, None, &env, None);
         assert_eq!(no_nvidia.driver, "");
     }
 
     #[test]
-    fn should_set_the_descriptor_heap_only_when_turned_on() {
+    fn should_set_the_descriptor_heap_where_this_proton_turns_it_off_on_nvidias_driver() {
         let s = Scratch::new("proton-heap");
-        let tool = s.0.root.join("GE-Proton11-19-x86_64");
-        put(&tool.join("proton"), 0o755);
-        let pick = ProtonPick { path: tool, name: "GE-Proton11-19-x86_64".into(), old: false };
+        let tool = |name: &str, library: &[u8]| {
+            let tool = s.0.root.join(name);
+            put(&tool.join("proton"), 0o755);
+            put(&tool.join(VKD3D_LIBRARY), 0o644);
+            std::fs::write(tool.join(VKD3D_LIBRARY), library).unwrap();
+            ProtonPick { path: tool, name: name.into(), old: false }
+        };
+        let ge = tool("GE-Proton11-19-x86_64", b"MZ\0Disabling VK_EXT_descriptor_heap on NVIDIA, set PROTON_VKD3D_DESCRIPTOR_HEAP=1 to keep it.\n\0");
+        let other = tool("proton-cachyos", b"MZ\0VK_EXT_descriptor_heap enabled (%zu / %zu size, raw uav counter %s).\n\0");
+        let none = ProtonPick { path: s.0.root.join("Proton 9.0"), name: "Proton 9.0".into(), old: true };
         let start = Start { root: s.0.root.join("versions/v1.0.0"), exe_sha256: "ab".into(), console: "series-x", ..Default::default() };
         let env = |_: &str| None;
-        let mut off = start.clone();
-        identify_with(&mut off, &pick, false, &env, None);
-        assert!(!off.env.contains_key("PROTON_VKD3D_DESCRIPTOR_HEAP") && !off.settings.contains_key("PROTON_VKD3D_DESCRIPTOR_HEAP"));
-        let mut on = start.clone();
-        identify_with(&mut on, &pick, true, &env, None);
-        assert_eq!(on.env["PROTON_VKD3D_DESCRIPTOR_HEAP"], "1");
-        assert_eq!(on.settings["PROTON_VKD3D_DESCRIPTOR_HEAP"], "1", "the session keeps it");
-        assert_ne!(crate::engine::prepare_key(&on), crate::engine::prepare_key(&off));
+        let nvidia = Some("NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  620.85.02  Release Build\n");
+        let made = |pick: &ProtonPick, heap: Option<bool>, nvidia: Option<&str>| {
+            let mut start = start.clone();
+            identify_with(&mut start, pick, heap, &env, nvidia);
+            start
+        };
+        let set = |start: &Start| start.env.get("PROTON_VKD3D_DESCRIPTOR_HEAP").cloned();
+        let own = made(&ge, None, nvidia);
+        assert_eq!(set(&own).as_deref(), Some("1"));
+        assert_eq!(own.settings["PROTON_VKD3D_DESCRIPTOR_HEAP"], "1", "the session keeps it");
+        assert_eq!(set(&made(&ge, None, None)), None, "only NVIDIA's driver loses the extension");
+        assert_eq!(set(&made(&other, None, nvidia)), None, "this Proton keeps the extension");
+        assert_eq!(set(&made(&none, None, nvidia)), None, "no vkd3d-proton library there");
+        let off = made(&ge, Some(false), nvidia);
+        assert!(set(&off).is_none() && !off.settings.contains_key("PROTON_VKD3D_DESCRIPTOR_HEAP"), "the player turned it off");
+        assert_eq!(set(&made(&other, Some(true), None)).as_deref(), Some("1"), "the player turned it on");
+        assert_ne!(crate::engine::prepare_key(&own), crate::engine::prepare_key(&off));
+        assert!(turns_heap_off(&ge.path, true) && !turns_heap_off(&ge.path, false) && !turns_heap_off(&other.path, true) && !turns_heap_off(&none.path, true));
     }
 
     #[test]

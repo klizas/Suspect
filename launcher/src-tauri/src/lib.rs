@@ -162,8 +162,10 @@ struct Boot {
     mods: mods::State,
     /// The last session ended in a crash or a lost device.
     last_bad: Option<sessions::Session>,
-    /// Linux: that session lost the device without the descriptor heap, which is still off.
+    /// Linux: that session lost the device without the descriptor heap, which the player turned off.
     descriptor_heap_advice: bool,
+    /// Linux: the descriptor heap setting changes the game with this Proton and this driver.
+    descriptor_heap_used: bool,
     /// When the engine last kept settings it played well with.
     stable: Option<u64>,
     updates_configured: bool,
@@ -193,7 +195,7 @@ fn keyed_plan(home: &Home, cfg: &Config, pc: &gpu::Pc) -> Option<engine::Start> 
 }
 
 fn heap_advice(cfg: &Config, last: Option<&sessions::Session>) -> bool {
-    cfg!(target_os = "linux") && !cfg.linux_descriptor_heap && last.is_some_and(|s| platform::suggest_descriptor_heap(s.summary.device_lost, &s.settings))
+    cfg!(target_os = "linux") && cfg.linux_descriptor_heap == Some(false) && last.is_some_and(|s| platform::suggest_descriptor_heap(s.summary.device_lost, &s.settings))
 }
 
 fn boot_now(again: bool) -> Answer<Boot> {
@@ -234,6 +236,10 @@ fn boot_now(again: bool) -> Answer<Boot> {
         mods: mods::state(&home, &config),
         chosen: chosen.map(|c| c.tag).unwrap_or_default(),
         descriptor_heap_advice: heap_advice(&config, last.as_ref()),
+        #[cfg(target_os = "linux")]
+        descriptor_heap_used: linux::heap_used(&config),
+        #[cfg(windows)]
+        descriptor_heap_used: false,
         last_bad: last,
         stable: agree::stable_since(&home),
         updates_configured: update::configured(),
@@ -1238,11 +1244,12 @@ mod tests {
     }
 
     #[test]
-    fn should_advise_the_descriptor_heap_on_the_play_page_after_a_lost_device_without_it() {
+    fn should_advise_the_descriptor_heap_on_the_play_page_after_a_lost_device_with_it_turned_off() {
         let lost = sessions::Session { outcome: "gpu".into(), summary: logscan::Summary { device_lost: true, ..Default::default() }, ..Default::default() };
-        let off = Config::default();
+        let off = Config { linux_descriptor_heap: Some(false), ..Config::default() };
         assert_eq!(heap_advice(&off, Some(&lost)), cfg!(target_os = "linux"));
-        assert!(!heap_advice(&Config { linux_descriptor_heap: true, ..Config::default() }, Some(&lost)), "turned on since");
+        assert!(!heap_advice(&Config::default(), Some(&lost)), "the launcher sets it where it helps");
+        assert!(!heap_advice(&Config { linux_descriptor_heap: Some(true), ..Config::default() }, Some(&lost)), "turned on since");
         let with = sessions::Session { settings: [("PROTON_VKD3D_DESCRIPTOR_HEAP".to_string(), "1".to_string())].into(), ..lost.clone() };
         assert!(!heap_advice(&off, Some(&with)), "lost with it on");
         let crash = sessions::Session { outcome: "crash".into(), ..Default::default() };

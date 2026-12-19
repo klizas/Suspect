@@ -973,8 +973,7 @@ async function quickPanel() {
 }
 
 /** Linux: the Proton the game starts with, found automatically or a folder the player chose (`linux_proton`). */
-async function protonRow() {
-  const p = await attempt('linux_proton_look');
+function protonRow(p) {
   const set = async (path) => {
     if ((await attempt('linux_proton_set', { path })) !== undefined) {
       await reload();
@@ -992,8 +991,25 @@ async function protonRow() {
   return row;
 }
 
+/** Linux: `linux_descriptor_heap`, left to the launcher (no value), on or off. */
+function descriptorHeapRow(p) {
+  const now = cfg().linux_descriptor_heap;
+  const row = optionRow(say('descriptor_heap'), say('descriptor_heap_sub'), choice(now === true ? 'on' : now === false ? 'off' : '', ['on', 'off'], (v) => say(`v_${v}`), async (v) => {
+    row.classList.toggle('set', v !== '');
+    await save((c) => {
+      if (v) c.linux_descriptor_heap = v === 'on';
+      else delete c.linux_descriptor_heap;
+    });
+  }, say('proton_auto')), typeof now === 'boolean');
+  if (p?.found && !S.boot.descriptor_heap_used) row.firstChild.append(h('div', { class: 'hint' }, say('descriptor_heap_unused')));
+  return row;
+}
+
 /** Linux only: what the game's start through Proton uses. */
-PAGES.proton = async () => [head('proton'), h('div', { class: 'stack' }, panel(null, null, await protonRow(), toggle('linux_descriptor_heap', 'descriptor_heap', 'descriptor_heap_sub')))];
+PAGES.proton = async () => {
+  const p = await attempt('linux_proton_look');
+  return [head('proton'), h('div', { class: 'stack' }, panel(null, null, protonRow(p), descriptorHeapRow(p)))];
+};
 
 /** The launcher's language: in Settings and, always in sight, in the side menu under Settings. */
 const languageSelect = (attrs) => h('select', { ...attrs, onchange: async (event) => {
