@@ -461,17 +461,29 @@ pub fn parse_cpu_counts(text: &str) -> (u32, u32) {
     (if cores.is_empty() { threads } else { cores.len() as u32 }, threads)
 }
 
-/// A display mode from `xrandr --current`'s starred line: (width, height, refresh Hz).
+/// The primary output's current mode in `xrandr --current`, else the first current mode: (width,
+/// height, refresh Hz).
 pub fn parse_xrandr_mode(text: &str) -> Option<(u32, u32, u32)> {
-    text.lines().find_map(|l| {
-        let t = l.trim_start();
-        let (size, rest) = t.split_once(char::is_whitespace)?;
+    let starred = |l: &str| -> Option<(u32, u32, u32)> {
+        let (size, rest) = l.trim_start().split_once(char::is_whitespace)?;
         let (w, h) = size.split_once('x')?;
         let (w, h): (u32, u32) = (w.parse().ok()?, h.trim_end_matches(|c: char| !c.is_ascii_digit()).parse().ok()?);
         let rate = rest.split_whitespace().find(|f| f.contains('*'))?;
         let hz: f64 = rate.trim_matches(|c| c == '*' || c == '+').parse().ok()?;
         Some((w, h, hz.round() as u32))
-    })
+    };
+    let (mut first, mut primary) = (None, false);
+    for line in text.lines() {
+        if !line.starts_with(char::is_whitespace) {
+            primary = line.split('(').next().unwrap_or_default().split_whitespace().any(|w| w == "primary");
+        } else if let Some(mode) = starred(line) {
+            if primary {
+                return Some(mode);
+            }
+            first = first.or(Some(mode));
+        }
+    }
+    first
 }
 
 /// A connector's `status` and `modes` under `/sys/class/drm`: its first (preferred) mode.
@@ -579,6 +591,17 @@ mod tests {
         assert_eq!(parse_drm_mode("connected\n", "3840x2160\n2560x1440\n"), Some((3840, 2160)));
         assert_eq!(parse_drm_mode("disconnected\n", "3840x2160\n"), None);
         assert_eq!(parse_drm_mode("connected\n", ""), None);
+    }
+
+    #[test]
+    fn should_read_the_mode_of_the_primary_output_else_the_first_current_mode() {
+        let two = "Screen 0: minimum 8 x 8, current 6400 x 2160, maximum 32767 x 32767\nHDMI-0 connected 2560x1440+0+0 (normal left inverted right x axis y axis) 597mm x 336mm\n   2560x1440     59.95*+\n   1920x1080     60.00    59.94  \nDP-0 disconnected (normal left inverted right x axis y axis)\nDP-1 connected (normal left inverted right x axis y axis)\n   1920x1080     60.00 +  50.00  \nDP-2 connected primary 3840x2160+2560+0 (normal left inverted right x axis y axis) 600mm x 340mm\n   3840x2160     60.00 + 143.99*  119.98  \n   2560x1440    143.97  \n";
+        assert_eq!(parse_xrandr_mode(two), Some((3840, 2160, 144)));
+        assert_eq!(parse_xrandr_mode(&two.replace(" primary", "")), Some((2560, 1440, 60)));
+        assert_eq!(parse_xrandr_mode(&two.replace(" primary", "").replace("DP-1 connected", "DP-1 connected primary")), Some((2560, 1440, 60)), "a primary output that is off");
+        assert_eq!(parse_xrandr_mode(&two.replace("3840x2160+2560+0", "2160x3840+2560+0 left")), Some((3840, 2160, 144)), "a turned output gives its mode unturned");
+        let off = "Screen 0: minimum 8 x 8, current 1920 x 1080, maximum 32767 x 32767\nDP-1 disconnected (normal left inverted right x axis y axis)\n  1920x1080_60.00 (0x4a) 173.000MHz -HSync +VSync\n        h: width  1920 start 2048 end 2248 total 2576 skew    0 clock  67.16KHz\n        v: height 1080 start 1083 end 1088 total 1120           clock  59.96Hz\n";
+        assert_eq!(parse_xrandr_mode(off), None);
     }
 
     #[test]
