@@ -10,17 +10,19 @@ The installer builds the [Linux client](../../launcher-linux/PLATFORM.md) from `
 
    ```sh
    # Arch (umu-launcher is in multilib)
-   sudo pacman -S --needed base-devel git rust webkit2gtk-4.1 cabextract vulkan-tools umu-launcher
+   sudo pacman -S --needed base-devel git rust webkit2gtk-4.1 cabextract vulkan-tools xorg-xrandr umu-launcher
 
    # Fedora 44
-   sudo dnf install gcc git pkgconf-pkg-config rust cargo webkit2gtk4.1-devel cabextract vulkan-tools
+   sudo dnf install gcc git pkgconf-pkg-config rust cargo webkit2gtk4.1-devel cabextract vulkan-tools xrandr
 
    # Debian 13, Ubuntu 24.04 or newer (their own Rust is older than the 1.98 the build needs)
-   sudo apt install build-essential git pkg-config libwebkit2gtk-4.1-dev cabextract vulkan-tools rustup
+   sudo apt install build-essential git pkg-config libwebkit2gtk-4.1-dev cabextract vulkan-tools x11-xserver-utils rustup
    rustup default stable
    ```
 
    On Fedora, Debian and Ubuntu, install umu-launcher from [its releases](https://github.com/Open-Wine-Components/umu-launcher/releases).
+
+   The launcher reads the primary monitor's resolution and refresh rate with `xrandr`, and without it falls back to the first connected monitor's preferred resolution, with no refresh rate.
 
 2. Build and install the launcher:
 
