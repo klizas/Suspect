@@ -1008,7 +1008,7 @@ function descriptorHeapRow(p) {
 /** Linux only: what the game's start through Proton uses. */
 PAGES.proton = async () => {
   const p = await attempt('linux_proton_look');
-  return [head('proton'), h('div', { class: 'stack' }, panel(null, null, protonRow(p), descriptorHeapRow(p)))];
+  return [head('proton'), h('div', { class: 'stack' }, panel(null, null, protonRow(p), descriptorHeapRow(p), toggle('linux_fault_report', 'fault_report', 'fault_report_sub')))];
 };
 
 /** The launcher's language: in Settings and, always in sight, in the side menu under Settings. */

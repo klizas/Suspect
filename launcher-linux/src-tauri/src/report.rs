@@ -254,6 +254,15 @@ pub fn text(launcher: &str, pc: &crate::gpu::Pc, s: Option<&crate::sessions::Ses
     if m.device_lost {
         t += &format!("- Device lost / Dispositivo perdido: {} (DRED: {})\n", if m.device_error.is_empty() { "yes" } else { &m.device_error }, if m.dred { "yes" } else { "no" });
     }
+    if !s.xid.is_empty() {
+        t += "- Kernel Xid lines / Líneas Xid del kernel:\n";
+        for line in &s.xid {
+            t += &format!("  - {}\n", crate::platform::hide_process(line));
+        }
+        if s.xid_more > 0 {
+            t += &format!("  - and {0} more / y {0} más\n", s.xid_more);
+        }
+    }
     t += &format!("- Streamline errors: {}\n- Log errors / Errores en el registro: {}\n\n", m.streamline_errors, m.errors);
     t += "Read by the VIctory Suspect launcher from the engine's own files. \"-\": not measured. No paths or identifiers.\n";
     crate::redact::sanitize(&t, secrets)
@@ -434,6 +443,22 @@ mod tests {
         assert!(known.contains("- Monitor: 3840x2160 @ 144 Hz\n"), "{known}");
         let unknown = text("1.0", &pc(0), None, &[]);
         assert!(unknown.contains("- Monitor: 3840x2160\n") && !unknown.contains(" Hz"), "{unknown}");
+    }
+
+    #[test]
+    fn should_list_the_kernels_xid_lines_under_the_lost_device() {
+        let line = "2026-12-20T00:01:33+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 109, pid=1267051, name=main, channel 0x00000016, errorString CTX SWITCH TIMEOUT, Info 0x1c00a";
+        let shown = "2026-12-20T00:01:33+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 109, pid=<hidden>, name=<hidden>, channel 0x00000016, errorString CTX SWITCH TIMEOUT, Info 0x1c00a";
+        let summary = crate::logscan::Summary { device_lost: true, device_error: "DXGI_ERROR_DEVICE_HUNG".into(), ..Default::default() };
+        let lost = crate::sessions::Session { outcome: "gpu".into(), summary, xid: vec![line.into()], xid_more: 21, ..Default::default() };
+        let t = text("1.0", &crate::gpu::Pc::default(), Some(&lost), &[]);
+        let want = format!("- Device lost / Dispositivo perdido: DXGI_ERROR_DEVICE_HUNG (DRED: no)\n- Kernel Xid lines / Líneas Xid del kernel:\n  - {shown}\n  - and 21 more / y 21 más\n");
+        assert!(t.contains(&want), "{t}");
+        assert!(!t.contains("1267051") && !t.contains("name=main"), "a session saved with the process in its lines: {t}");
+        let few = text("1.0", &crate::gpu::Pc::default(), Some(&crate::sessions::Session { xid_more: 0, ..lost.clone() }), &[]);
+        assert!(few.contains(&format!("  - {shown}\n- Streamline")), "{few}");
+        let none = text("1.0", &crate::gpu::Pc::default(), Some(&crate::sessions::Session { xid: Vec::new(), xid_more: 0, ..lost }), &[]);
+        assert!(!none.contains("Xid"), "{none}");
     }
 
     #[test]

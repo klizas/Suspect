@@ -842,7 +842,7 @@ pub fn prepare_key(start: &Start) -> String {
     for (k, v) in &start.env {
         let v = match k.as_str() {
             "VICTORY_F10_START" => crate::options::prepared_part(v),
-            "SUSPECT_GAME_DIR" | "SUSPECT_RESOLUTION" | "SUSPECT_ASYNC_COMPUTE" | "PROTON_VKD3D_DESCRIPTOR_HEAP" => v.clone(),
+            "SUSPECT_GAME_DIR" | "SUSPECT_RESOLUTION" | "SUSPECT_ASYNC_COMPUTE" | "PROTON_VKD3D_DESCRIPTOR_HEAP" | "VKD3D_CONFIG" => v.clone(),
             k if TRANSLATION_SWITCHES.contains(&k) => v.clone(),
             _ => continue,
         };
@@ -981,6 +981,9 @@ pub struct Ended {
     pub code: u32,
     pub frames: Option<PathBuf>,
     pub dred: bool,
+    /// Seconds since 1970 when the game started, after any preparation.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub started: u64,
 }
 
 /// Prepares when needed, then plays until the game closes. Blocking.
@@ -1015,6 +1018,7 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
         more.push(("SUSPECT_FRAME_TIMES", home::engine_path(f)));
     }
     home::write_atomic(&with_end(&log, ".launch.json"), launch_note(start).to_string().as_bytes())?;
+    let started = home::now();
     let mut child = spawn(start, &start.args, &log, &more)?;
     say(Progress { state: "running", ..Progress::default() });
     let status = child.wait().map_err(|e| e.to_string())?;
@@ -1028,7 +1032,7 @@ pub fn play(home: &Home, cfg: &Config, pc: &Pc, start: &Start, say: &dyn Fn(Prog
     #[cfg(target_os = "linux")]
     crate::linux::drop_engine_lines(&stderr_log(&log));
     crate::pipelines::remove_stale(&start.cache, home::now());
-    Ok(Ended { log, code, frames: frames.filter(|f| f.is_file()), dred })
+    Ok(Ended { log, code, frames: frames.filter(|f| f.is_file()), dred, started })
 }
 
 /// What a run is started with, noted beside its log.
@@ -1512,7 +1516,12 @@ mod tests {
         start.env.insert("WINEPREFIX".into(), "/home/a/proton".into());
         assert_eq!(prepare_key(&start), base);
         start.env.insert("PROTON_VKD3D_DESCRIPTOR_HEAP".into(), "1".into());
-        assert_ne!(prepare_key(&start), base);
+        let heap = prepare_key(&start);
+        assert_ne!(heap, base);
+        start.env.insert("VKD3D_DEBUG".into(), "err".into());
+        assert_eq!(prepare_key(&start), heap, "the log level makes no other pipelines");
+        start.env.insert("VKD3D_CONFIG".into(), "fault".into());
+        assert_ne!(prepare_key(&start), heap);
     }
 
     #[test]

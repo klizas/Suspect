@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The engine's pipeline folders under Proton: one `blobs-<16 hex>` in `pipelines` for each host
 //! (vkd3d-proton's build, its shader interface key and the driver's cache UUID), several GB each.
-//! A driver or Proton update, or the descriptor heap switch, starts a new one and leaves the old
-//! one behind. The launcher notes which folder each run used and removes a folder no run used for
-//! [`KEEP_DAYS`]. On Windows the engine keeps one `blobs` folder, which is never removed here.
+//! A driver or Proton update, or the descriptor heap or fault report switch, starts a new one and
+//! leaves the old one behind. The launcher notes which folder each run used and removes a folder
+//! no run used for [`KEEP_DAYS`]. On Windows the engine keeps one `blobs` folder, which is never
+//! removed here.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

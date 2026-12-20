@@ -257,11 +257,11 @@ pub fn ready(home: &Home, cfg: &Config, pc: &Pc, start: &mut Start, say: &dyn Fn
     Ok(())
 }
 
-/// Adds what changes the pipelines under Proton: the descriptor heap setting, the Proton build and the driver.
+/// Adds what changes the pipelines under Proton: the descriptor heap and fault report settings, the Proton build and the driver.
 pub fn identify(cfg: &Config, start: &mut Start) -> Option<ProtonPick> {
     let proton = find_proton(&env, &cfg.linux_proton)?;
     let nvidia = nvidia_version();
-    identify_with(start, &proton, cfg.linux_descriptor_heap, &env, nvidia.as_deref());
+    identify_with(start, &proton, cfg.linux_descriptor_heap, cfg.linux_fault_report, &env, nvidia.as_deref());
     Some(proton)
 }
 
@@ -281,15 +281,22 @@ pub fn heap_used(cfg: &Config) -> bool {
     find_proton(&env, &cfg.linux_proton).is_some_and(|proton| turns_heap_off(&proton.path, nvidia_version().is_some()))
 }
 
-fn identify_with(start: &mut Start, proton: &ProtonPick, heap: Option<bool>, env: Lookup, nvidia: Option<&str>) {
+fn identify_with(start: &mut Start, proton: &ProtonPick, heap: Option<bool>, fault: bool, env: Lookup, nvidia: Option<&str>) {
     let version = std::fs::read_to_string(proton.path.join("version")).ok();
     start.runtime = platform::proton_build(version.as_deref(), &proton.name);
     start.driver = nvidia.and_then(platform::nvidia_driver).unwrap_or_default();
     let turned_off = heap.is_none() && turns_heap_off(&proton.path, nvidia.is_some());
-    if let Some((k, v)) = platform::descriptor_heap(heap, turned_off, env) {
+    for (k, v) in [platform::descriptor_heap(heap, turned_off, env), platform::vkd3d_config(fault, env)].into_iter().flatten() {
         start.settings.insert(k.clone(), v.clone());
         start.env.insert(k, v);
     }
+    start.env.extend(platform::vkd3d_debug(fault, env));
+}
+
+/// The NVIDIA driver's Xid lines the kernel logged from second `since` to the end of second `until` (since 1970), and how many more than [`platform::XID_MOST`]. No lines without `journalctl` or the right to read the kernel's log.
+pub fn xid_lines(since: u64, until: u64) -> (Vec<String>, u32) {
+    let (since, until) = (format!("--since=@{since}"), format!("--until=@{}", until + 1));
+    platform::xid_lines(&output_of("journalctl", &["-k", "-q", "--no-pager", "--no-hostname", "-o", "short-iso", &since, &until]))
 }
 
 /// A new scope's name when the user's systemd starts scopes (254 or newer, for
@@ -564,21 +571,57 @@ mod tests {
         let pick = ProtonPick { path: tool.clone(), name: "GE-Proton11-19-x86_64".into(), old: false };
         let start = Start { root: s.0.root.join("versions/v1.0.0"), exe_sha256: "ab".into(), console: "series-x", ..Default::default() };
         let env = |_: &str| None;
-        let mut window = start.clone();
         let nvidia = Some("NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  580.95.05  Release Build\n");
-        identify_with(&mut window, &pick, None, &env, nvidia);
-        let mut play = start.clone();
-        identify_with(&mut play, &pick, None, &env, nvidia);
         let prefix = s.0.root.join("proton");
         let wine = WineStart { prefix: &prefix, proton: &tool, install: &start.root, card: None, folders: &[] };
-        play.env.extend(platform::wine_env(&wine, &env));
-        assert_eq!(crate::engine::prepare_key(&window), crate::engine::prepare_key(&play));
-        assert_ne!(crate::engine::prepare_key(&window), crate::engine::prepare_key(&start));
-        assert_eq!(window.runtime, "1797275376 GE-Proton11-19");
-        assert_eq!(window.driver, "580.95.05");
+        for fault in [false, true] {
+            let mut window = start.clone();
+            identify_with(&mut window, &pick, None, fault, &env, nvidia);
+            let mut play = start.clone();
+            identify_with(&mut play, &pick, None, fault, &env, nvidia);
+            play.env.extend(platform::wine_env(&wine, &env));
+            assert_eq!(crate::engine::prepare_key(&window), crate::engine::prepare_key(&play), "fault report {fault}");
+            assert_ne!(crate::engine::prepare_key(&window), crate::engine::prepare_key(&start));
+            assert_eq!(window.runtime, "1797275376 GE-Proton11-19");
+            assert_eq!(window.driver, "580.95.05");
+        }
         let mut no_nvidia = start.clone();
-        identify_with(&mut no_nvidia, &pick, None, &env, None);
+        identify_with(&mut no_nvidia, &pick, None, false, &env, None);
         assert_eq!(no_nvidia.driver, "");
+    }
+
+    #[test]
+    fn should_add_the_fault_report_to_the_start_and_to_its_prepare_key() {
+        use crate::engine::prepare_key;
+        let s = Scratch::new("proton-fault");
+        let tool = s.0.root.join("GE-Proton11-19-x86_64");
+        put(&tool.join("proton"), 0o755);
+        let pick = ProtonPick { path: tool, name: "GE-Proton11-19-x86_64".into(), old: false };
+        let start = Start { root: s.0.root.join("versions/v1.0.0"), exe_sha256: "ab".into(), console: "series-x", ..Default::default() };
+        let made = |fault: bool, env: Lookup| {
+            let mut start = start.clone();
+            identify_with(&mut start, &pick, None, fault, env, None);
+            start
+        };
+        let none = |_: &str| None;
+        let off = made(false, &none);
+        assert!(!off.env.keys().chain(off.settings.keys()).any(|k| k.starts_with("VKD3D_")));
+        assert_eq!(prepare_key(&off), prepare_key(&Start { runtime: off.runtime.clone(), ..start.clone() }), "the key of a player with neither stays as it was");
+        let on = made(true, &none);
+        assert_eq!((on.env["VKD3D_CONFIG"].as_str(), on.env["VKD3D_DEBUG"].as_str()), ("fault", "err"));
+        assert_eq!(on.settings.get("VKD3D_CONFIG").map(String::as_str), Some("fault"), "the session keeps it");
+        assert!(!on.settings.contains_key("VKD3D_DEBUG"));
+        assert_ne!(prepare_key(&on), prepare_key(&off));
+        let level = |k: &str| (k == "VKD3D_DEBUG").then(|| "warn".to_string());
+        let louder = made(true, &level);
+        assert_eq!(louder.env["VKD3D_DEBUG"], "warn");
+        assert_eq!(prepare_key(&louder), prepare_key(&on), "the log level makes no other pipelines");
+        let own = |k: &str| (k == "VKD3D_CONFIG").then(|| "dxr".to_string());
+        let theirs = made(false, &own);
+        assert_eq!(theirs.settings["VKD3D_CONFIG"], "dxr");
+        assert!(!theirs.env.contains_key("VKD3D_DEBUG"), "left to the environment with the setting off");
+        assert_ne!(prepare_key(&theirs), prepare_key(&off), "the environment's own options are part of the key");
+        assert_eq!(made(true, &own).env["VKD3D_CONFIG"], "dxr,fault");
     }
 
     #[test]
@@ -599,7 +642,7 @@ mod tests {
         let nvidia = Some("NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  620.85.02  Release Build\n");
         let made = |pick: &ProtonPick, heap: Option<bool>, nvidia: Option<&str>| {
             let mut start = start.clone();
-            identify_with(&mut start, pick, heap, &env, nvidia);
+            identify_with(&mut start, pick, heap, false, &env, nvidia);
             start
         };
         let set = |start: &Start| start.env.get("PROTON_VKD3D_DESCRIPTOR_HEAP").cloned();
@@ -745,5 +788,12 @@ mod tests {
     #[ignore]
     fn shows_the_games_running_now() {
         println!("running: {:?}", crate::engine::running_game());
+    }
+
+    #[test]
+    #[ignore]
+    fn shows_the_kernels_xid_lines_of_the_last_two_days() {
+        let now = crate::home::now();
+        println!("{:#?}", xid_lines(now - 2 * 86_400, now));
     }
 }

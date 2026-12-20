@@ -30,6 +30,16 @@ pub struct Session {
     pub summary: Summary,
     /// From the frame times file; `None`: not measured.
     pub stats: Option<Stats>,
+    /// Linux: the first [`crate::platform::XID_MOST`] Xid lines of the NVIDIA driver in the kernel's log while it ran, read at its end because the journal rotates.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub xid: Vec<String>,
+    /// How many more Xid lines there were.
+    #[serde(skip_serializing_if = "zero")]
+    pub xid_more: u32,
+}
+
+fn zero(n: &u32) -> bool {
+    *n == 0
 }
 
 fn file(home: &Home) -> std::path::PathBuf {
@@ -153,6 +163,13 @@ pub fn prune_logs(home: &Home) {
 }
 
 /// Reads a finished run into a session and keeps it.
+/// The kernel's Xid lines that `read` takes from the journal, only for a run with vkd3d-proton's
+/// fault report: diagnostics the player chose.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn kernel_lines(settings: &BTreeMap<String, String>, read: impl FnOnce() -> (Vec<String>, u32)) -> (Vec<String>, u32) {
+    if crate::platform::fault_report_on(settings) { read() } else { (Vec::new(), 0) }
+}
+
 pub fn record(home: &Home, start: &crate::engine::Start, ended: &crate::engine::Ended, pc: &crate::gpu::Pc, label: &str) -> Result<Session, String> {
     let summary = crate::logscan::scan_file(&ended.log).unwrap_or_default();
     let stats = ended.frames.as_ref().and_then(|f| crate::frametimes::of_file(f, 0.0, 0.0));
@@ -162,10 +179,15 @@ pub fn record(home: &Home, start: &crate::engine::Start, ended: &crate::engine::
         // It slows the run down: a difference worth naming in a comparison.
         settings.insert("dred".into(), "1".into());
     }
+    let id = home::now();
+    #[cfg(target_os = "linux")]
+    let (xid, xid_more) = kernel_lines(&settings, || crate::linux::xid_lines(ended.started, id));
+    #[cfg(windows)]
+    let (xid, xid_more) = (Vec::new(), 0);
     add(
         home,
         Session {
-            id: home::now(),
+            id,
             engine: start.tag.clone(),
             exe_sha256: start.exe_sha256.clone(),
             gpu: card.name,
@@ -177,6 +199,8 @@ pub fn record(home: &Home, start: &crate::engine::Start, ended: &crate::engine::
             settings,
             summary,
             stats,
+            xid,
+            xid_more,
         },
     )
 }
@@ -263,6 +287,25 @@ mod tests {
         assert!(load(&s.0).is_empty());
         std::fs::write(file(&s.0), "[{").unwrap();
         assert!(load(&s.0).is_empty() && !file(&s.0).exists(), "set aside");
+    }
+
+    #[test]
+    fn should_read_the_kernels_xid_lines_only_for_a_run_with_the_fault_report() {
+        let with = |config: &str| -> BTreeMap<String, String> { [("VKD3D_CONFIG".to_string(), config.to_string())].into() };
+        assert_eq!(kernel_lines(&BTreeMap::new(), || panic!("a normal session reads nothing from the journal")), (Vec::new(), 0));
+        assert_eq!(kernel_lines(&with("dxr"), || panic!("nor one with other vkd3d-proton options")), (Vec::new(), 0));
+        assert_eq!(kernel_lines(&with("dxr,fault"), || (vec!["Xid".to_string()], 3)), (vec!["Xid".to_string()], 3));
+    }
+
+    #[test]
+    fn should_read_sessions_written_before_the_xid_lines_and_write_them_only_when_there_are_some() {
+        let old: Vec<Session> = serde_json::from_str(r#"[{"id": 7, "outcome": "gpu", "settings": {"upscaler": "dlss"}}]"#).unwrap();
+        assert!(old[0].xid.is_empty() && old[0].xid_more == 0);
+        let plain = serde_json::to_string(&session(7, 30.0)).unwrap();
+        assert!(!plain.contains("xid"), "{plain}");
+        let lost = Session { xid: vec!["NVRM: Xid (PCI:0000:01:00): 109".into()], xid_more: 2, ..session(8, 30.0) };
+        let again: Session = serde_json::from_str(&serde_json::to_string(&lost).unwrap()).unwrap();
+        assert_eq!(again, lost);
     }
 
     #[test]

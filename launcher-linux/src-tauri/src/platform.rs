@@ -246,6 +246,61 @@ pub fn window_env(env: Lookup) -> Option<(&'static str, &'static str)> {
     env(DMABUF).is_none().then_some((DMABUF, "1"))
 }
 
+const VKD3D_CONFIG: &str = "VKD3D_CONFIG";
+const VKD3D_DEBUG: &str = "VKD3D_DEBUG";
+
+/// Whether a `VKD3D_CONFIG` value asks vkd3d-proton for its fault report: `fault` as a whole option between commas or semicolons, as vkd3d-proton reads it.
+pub fn reports_faults(config: &str) -> bool {
+    config.split([',', ';']).any(|o| o == "fault")
+}
+
+/// The environment's `VKD3D_CONFIG`, with `fault` added when the player turns the fault report on. None when both leave it empty.
+pub fn vkd3d_config(fault: bool, env: Lookup) -> Option<(String, String)> {
+    let mut value = env(VKD3D_CONFIG).unwrap_or_default();
+    if fault && !reports_faults(&value) {
+        value = if value.is_empty() { "fault".into() } else { format!("{value},fault") };
+    }
+    (!value.is_empty()).then(|| (VKD3D_CONFIG.into(), value))
+}
+
+/// With the fault report on: the environment's `VKD3D_DEBUG`, else `err`, the level vkd3d-proton writes the report at (GE-Proton sets `none` when nothing is given).
+pub fn vkd3d_debug(fault: bool, env: Lookup) -> Option<(String, String)> {
+    fault.then(|| (VKD3D_DEBUG.into(), env(VKD3D_DEBUG).filter(|v| !v.is_empty() && v != "none").unwrap_or_else(|| "err".into())))
+}
+
+/// Whether a run had vkd3d-proton's fault report on, by the switch or the player's own `VKD3D_CONFIG`.
+pub fn fault_report_on(settings: &BTreeMap<String, String>) -> bool {
+    settings.get(VKD3D_CONFIG).is_some_and(|v| reports_faults(v))
+}
+
+/// Whether a run that lost the device went without vkd3d-proton's fault report.
+pub fn suggest_fault_report(device_lost: bool, settings: &BTreeMap<String, String>) -> bool {
+    device_lost && !fault_report_on(settings)
+}
+
+/// The most Xid lines a session keeps: one fault can log one for every part of the card.
+pub const XID_MOST: usize = 10;
+
+/// The NVIDIA driver's Xid lines in `journalctl -k` output, the first [`XID_MOST`] with [`hide_process`], and how many more there were.
+pub fn xid_lines(journal: &str) -> (Vec<String>, u32) {
+    let mut all = journal.lines().filter(|l| l.contains("NVRM: Xid ("));
+    let first = all.by_ref().take(XID_MOST).map(|l| hide_process(l.trim_end())).collect();
+    (first, all.count() as u32)
+}
+
+/// An Xid line with the values of `pid=` and `name=` hidden: the process that hit the fault can be any
+/// program, not only the game. A value runs to the next `, `, the last one to the end of the line.
+pub fn hide_process(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = ["pid=", "name="].iter().filter_map(|k| rest.find(k).map(|i| i + k.len())).min() {
+        out.push_str(&rest[..at]);
+        out.push_str("<hidden>");
+        rest = rest[at..].find(", ").map_or("", |end| &rest[at + end..]);
+    }
+    out + rest
+}
+
 /// A scope's name in the desktop's form `app-<desktop entry, dashes escaped>-<random>`, unique by
 /// the launcher's process and the time.
 pub fn scope_unit(pid: u32, nanos: u128) -> String {
@@ -891,6 +946,86 @@ mod tests {
         for own in ["0", "", "1"] {
             assert_eq!(window_env(&env_of(&[("WEBKIT_DISABLE_DMABUF_RENDERER", own)])), None, "{own:?}");
         }
+    }
+
+    #[test]
+    fn should_know_the_fault_option_only_by_its_whole_name() {
+        for yes in ["fault", "dxr,fault", "fault;no_upload_hvv", "a,fault,b"] {
+            assert!(reports_faults(yes), "{yes}");
+        }
+        for no in ["", "faults", "no_fault", "breadcrumbs", " fault", "fault "] {
+            assert!(!reports_faults(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn should_add_fault_to_vkd3d_config_and_keep_the_environments_options() {
+        let config = |fault, pairs: &[(&str, &str)]| vkd3d_config(fault, &env_of(pairs));
+        let set = |v: &str| Some(("VKD3D_CONFIG".to_string(), v.to_string()));
+        assert_eq!(config(false, &[]), None, "the prepare key stays as it was");
+        assert_eq!(config(false, &[("VKD3D_CONFIG", "")]), None);
+        assert_eq!(config(false, &[("VKD3D_CONFIG", "dxr")]), set("dxr"), "the environment's value is part of the key");
+        assert_eq!(config(true, &[]), set("fault"));
+        assert_eq!(config(true, &[("VKD3D_CONFIG", "")]), set("fault"));
+        assert_eq!(config(true, &[("VKD3D_CONFIG", "dxr")]), set("dxr,fault"));
+        assert_eq!(config(true, &[("VKD3D_CONFIG", "dxr;fault")]), set("dxr;fault"), "there already");
+        assert_eq!(config(true, &[("VKD3D_CONFIG", "no_fault")]), set("no_fault,fault"));
+    }
+
+    #[test]
+    fn should_let_vkd3d_proton_write_errors_only_with_the_fault_report_on() {
+        let debug = |fault, pairs: &[(&str, &str)]| vkd3d_debug(fault, &env_of(pairs)).map(|(_, v)| v);
+        assert_eq!(debug(false, &[]), None);
+        assert_eq!(debug(false, &[("VKD3D_DEBUG", "none")]), None, "left as the player set it");
+        assert_eq!(debug(true, &[]).as_deref(), Some("err"));
+        assert_eq!(debug(true, &[("VKD3D_DEBUG", "")]).as_deref(), Some("err"));
+        assert_eq!(debug(true, &[("VKD3D_DEBUG", "none")]).as_deref(), Some("err"), "none would hide the report");
+        assert_eq!(debug(true, &[("VKD3D_DEBUG", "warn")]).as_deref(), Some("warn"));
+        assert_eq!(vkd3d_debug(true, &env_of(&[])).unwrap().0, "VKD3D_DEBUG");
+    }
+
+    #[test]
+    fn should_suggest_the_fault_report_after_a_lost_device_without_it() {
+        let with = |v: &str| BTreeMap::from([("VKD3D_CONFIG".to_string(), v.to_string())]);
+        assert!(suggest_fault_report(true, &BTreeMap::new()));
+        assert!(suggest_fault_report(true, &with("dxr")));
+        assert!(!suggest_fault_report(true, &with("dxr,fault")), "already on");
+        assert!(!suggest_fault_report(false, &BTreeMap::new()), "no lost device");
+    }
+
+    const KERNEL: &str = "2026-12-20T00:01:30+02:00 kernel: [UFW BLOCK] IN=enp7s0 OUT= SRC=192.168.2.207 DST=192.168.2.240 LEN=320\n\
+        2026-12-20T00:01:33+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 109, pid=1267051, name=main, channel 0x00000016, errorString CTX SWITCH TIMEOUT, Info 0x1c00a\n\
+        2026-12-20T00:01:36+02:00 kernel: NVRM: GPU at PCI:0000:01:00: GPU-00000000-0000-0000-0000-000000000000\n\
+        2026-12-20T00:01:41+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 31, pid=1267051, name=main, channel 0x00000016, intr 00000000. MMU Fault: ENGINE GRAPHICS GPC3 UNRECOGNIZED_CLIENT faulted @ 0x86278_12415f20. Fault is of type UNRECOGNIZED_FAULT UNRECOGNIZED_ACCESS_TYPE  \n";
+
+    #[test]
+    fn should_take_only_the_xid_lines_of_the_kernel_log() {
+        let (lines, more) = xid_lines(KERNEL);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], "2026-12-20T00:01:33+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 109, pid=<hidden>, name=<hidden>, channel 0x00000016, errorString CTX SWITCH TIMEOUT, Info 0x1c00a");
+        assert!(lines[1].ends_with("UNRECOGNIZED_ACCESS_TYPE"), "{}", lines[1]);
+        assert_eq!(more, 0);
+        assert_eq!(xid_lines(""), (Vec::new(), 0));
+        assert_eq!(xid_lines("-- No entries --\n"), (Vec::new(), 0));
+    }
+
+    #[test]
+    fn should_hide_which_process_an_xid_line_names() {
+        assert_eq!(hide_process("Xid (PCI:0000:01:00): 13, pid=776054, name=Isolated Web Co, Graphics Exception"), "Xid (PCI:0000:01:00): 13, pid=<hidden>, name=<hidden>, Graphics Exception");
+        assert_eq!(hide_process("Xid (PCI:0000:01:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus."), "Xid (PCI:0000:01:00): 79, pid=<hidden>, name=<hidden>, GPU has fallen off the bus.");
+        assert_eq!(hide_process("Xid (PCI:0000:01:00): 31, pid=42, Ch 00000010"), "Xid (PCI:0000:01:00): 31, pid=<hidden>, Ch 00000010");
+        assert_eq!(hide_process("Xid (PCI:0000:01:00): 31, pid=42, name=last"), "Xid (PCI:0000:01:00): 31, pid=<hidden>, name=<hidden>", "a name at the end takes the rest");
+        assert_eq!(hide_process("Xid (PCI:0000:01:00): 119, Timeout after 6s"), "Xid (PCI:0000:01:00): 119, Timeout after 6s");
+        assert_eq!(hide_process(&hide_process("Xid: 13, pid=1, name=main, x")), "Xid: 13, pid=<hidden>, name=<hidden>, x", "hiding twice changes nothing");
+    }
+
+    #[test]
+    fn should_keep_the_first_xid_lines_and_count_the_rest() {
+        let journal: String = (0..31).map(|n| format!("2026-12-19T15:09:09+02:00 kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=776054, name=main, Graphics Exception {n}\n")).collect();
+        let (lines, more) = xid_lines(&journal);
+        assert_eq!(lines.len(), XID_MOST);
+        assert!(lines[0].ends_with("Graphics Exception 0") && lines[XID_MOST - 1].ends_with(&format!("Graphics Exception {}", XID_MOST - 1)));
+        assert_eq!(more as usize, 31 - XID_MOST);
     }
 
     #[test]

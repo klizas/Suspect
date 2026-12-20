@@ -68,13 +68,13 @@ A game folder on another drive, for example under `/mnt` or `/run/media`, needs 
 
 If a session ends with **Graphics device lost**, check **Descriptor heap** on the **Proton** page. GE-Proton turns `VK_EXT_descriptor_heap` off with the NVIDIA driver, and without the extension the game can lose the graphics device after some minutes. **Automatic**, the default, sets `PROTON_VKD3D_DESCRIPTOR_HEAP=1` there, which keeps the extension on. If the setting is **Off**, the **Play** page and the session under **Diagnostics** suggest it after a lost device: **The device was lost. Turning on “Descriptor heap” on the Proton page may help.** Choose **Automatic** or **On** and play again. The next start prepares the shaders again. If the page says **This Proton does not read the variable with this graphics driver**, the setting changes nothing with that Proton.
 
-After a lost device, the NVIDIA driver can write `Xid` lines to the kernel log. To read them, run this in a terminal:
+After a lost device, the NVIDIA driver can write `Xid` lines to the kernel log. With **Fault report** on the **Proton** page turned on, the launcher keeps the lines of each run without the id and name of the process, and the report under **Diagnostics → Report to share** lists the first ten under **Kernel Xid lines**. To read them yourself, run this in a terminal:
 
 ```sh
 journalctl -k -b | grep 'NVRM: Xid'
 ```
 
-`-b` reads the log since the PC last started. If you restarted the PC after the crash, use `-b -1`. Some systems let only root and members of groups such as `systemd-journal`, `adm` or `wheel` read the kernel log. There, put `sudo` before `journalctl`.
+`-b` reads the log since the PC last started. If you restarted the PC after the crash, use `-b -1`. Some systems let only root and members of groups such as `systemd-journal`, `adm` or `wheel` read the kernel log. There, put `sudo` before `journalctl`. On such a system the launcher's report lists no lines.
 
 The number after `Xid (PCI:…):` is the error. We have seen these with this game:
 
@@ -83,6 +83,10 @@ The number after `Xid (PCI:…):` is the error. We have seen these with this gam
 - `31` with `MMU Fault`: the card used a memory address that was not valid for it.
 
 Each of these means that the driver reset the game's work on the card (its GPU context). The lines do not name a setting to change, but they belong in your bug report. Each line starts with the time and your PC's name. Remove the name before you share them.
+
+To find out more about a lost device, turn on **Fault report** on the **Proton** page and play until it happens again. After a lost device without the switch, the session under **Diagnostics** suggests it: **Turn on “Fault report” on the Proton page and repeat: the run’s Proton log will name the address that faulted and what was there.** The engine's own crash report (DRED) holds nothing under Proton. With the switch on, vkd3d-proton writes its fault report to the [Proton log](#where-are-the-logs-on-linux) of the run, and **Diagnostics → Report to share → Create ZIP** includes that log.
+
+The first start after you turn the switch on prepares the shaders again, which takes minutes and several GB of disk space. If you turn it off again within two weeks of a run without it, the game needs no new preparation.
 
 ## Where are the logs on Linux?
 

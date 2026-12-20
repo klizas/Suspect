@@ -668,6 +668,12 @@ fn session_view(s: sessions::Session) -> SessionView {
     if platform::suggest_descriptor_heap(m.device_lost, &s.settings) {
         advice.insert(0, "descriptor_heap");
     }
+    #[cfg(target_os = "linux")]
+    {
+        // DRED records nothing under Proton: vkd3d-proton's fault report does.
+        let fault = platform::suggest_fault_report(m.device_lost, &s.settings);
+        advice = advice.into_iter().filter_map(|a| if a == "dred" { fault.then_some("fault_report") } else { Some(a) }).collect();
+    }
     let vram_state = vram::state(m.vram_peak_mb, m.vram_budget_mb);
     SessionView { advice, vram_state, session: s }
 }
@@ -1310,5 +1316,16 @@ mod tests {
         linux::identify(&cfg, &mut played).unwrap();
         engine::mark_prepared(&played).unwrap();
         assert!(!unprepared(&s.0, &cfg, &pc, &extra).unwrap());
+    }
+
+    #[test]
+    fn should_advise_the_fault_report_in_place_of_dred_after_a_lost_device_under_proton() {
+        let lost = sessions::Session { outcome: "gpu".into(), summary: logscan::Summary { device_lost: true, ..Default::default() }, ..Default::default() };
+        let advice = session_view(lost.clone()).advice;
+        assert_eq!((advice.contains(&"fault_report"), advice.contains(&"dred")), (cfg!(target_os = "linux"), cfg!(windows)), "{advice:?}");
+        let with = sessions::Session { settings: [("VKD3D_CONFIG".to_string(), "dxr,fault".to_string())].into(), ..lost };
+        let advice = session_view(with).advice;
+        assert!(!advice.contains(&"fault_report") && advice.contains(&"dred") == cfg!(windows), "lost with it on: {advice:?}");
+        assert!(session_view(sessions::Session::default()).advice.is_empty(), "no lost device");
     }
 }

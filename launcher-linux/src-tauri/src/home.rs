@@ -175,6 +175,9 @@ pub struct Config {
     /// Linux: PROTON_VKD3D_DESCRIPTOR_HEAP=1 on every start, or never from the launcher (none: where `linux::identify` finds that it is needed).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linux_descriptor_heap: Option<bool>,
+    /// Linux: `fault` in VKD3D_CONFIG on every start, for vkd3d-proton's report of a lost device.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub linux_fault_report: bool,
     /// What a later version keeps here and this one does not know: handed back as it was.
     #[serde(flatten)]
     pub later: BTreeMap<String, serde_json::Value>,
@@ -203,6 +206,7 @@ impl Default for Config {
             news_seen: String::new(),
             linux_proton: String::new(),
             linux_descriptor_heap: None,
+            linux_fault_report: false,
             later: BTreeMap::new(),
         }
     }
@@ -397,5 +401,14 @@ mod tests {
         }
         let c: Config = serde_json::from_str(r#"{"linux_descriptor_heap": null}"#).unwrap();
         assert_eq!(c.linux_descriptor_heap, None, "the window's Automatic");
+    }
+
+    #[test]
+    fn should_leave_the_fault_report_off_and_write_it_only_when_on() {
+        assert!(!Config::default().linux_fault_report);
+        assert!(!serde_json::to_string(&Config::default()).unwrap().contains("linux_fault_report"));
+        let c: Config = serde_json::from_str(r#"{"linux_fault_report": true}"#).unwrap();
+        assert!(c.linux_fault_report && c.later.is_empty());
+        assert!(serde_json::to_string(&c).unwrap().contains(r#""linux_fault_report":true"#));
     }
 }
