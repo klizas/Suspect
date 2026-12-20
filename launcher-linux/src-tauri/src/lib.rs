@@ -1186,6 +1186,11 @@ pub fn run() {
     if let Some(code) = cli::run(std::env::args().skip(1).collect()) {
         std::process::exit(code);
     }
+    #[cfg(target_os = "linux")]
+    if let Some((key, value)) = platform::window_env(&linux::env) {
+        // Drawn on the card, the window holds 366 MiB of card memory that the game needs on 6 GB cards.
+        std::env::set_var(key, value);
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![

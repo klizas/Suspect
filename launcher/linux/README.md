@@ -57,6 +57,7 @@ Then delete the `Suspect` folder. Saved games, engine versions and the Proton pr
 
 - Data folder: `~/.local/share/VIctorySuspect` (follows `XDG_DATA_HOME`). Set `VICTORY_SUSPECT_HOME` to use another one.
 - Settings and logs: `launcher/config.json` and `logs/` in the data folder.
+- Window: the launcher draws its window on the CPU, so the card's memory stays free for the game. To draw it on the card as before, set `WEBKIT_DISABLE_DMABUF_RENDERER=0` before you start the launcher.
 - Proton: the launcher looks in Steam's folders. Tested with GE-Proton11-19. To use a Proton from elsewhere, choose its folder on the Proton page (kept as `linux_proton` in `config.json`) or set `PROTONPATH`.
 - Descriptor heap: GE-Proton turns `VK_EXT_descriptor_heap` off on NVIDIA's driver, and without the extension the game can lose the graphics device. With GE-Proton on NVIDIA's driver, the launcher sets `PROTON_VKD3D_DESCRIPTOR_HEAP=1`, which keeps the extension on. To decide yourself, choose On or Off on the Proton page (kept as `linux_descriptor_heap` in `config.json`).
 

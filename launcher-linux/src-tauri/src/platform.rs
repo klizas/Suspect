@@ -239,6 +239,13 @@ pub fn suggest_descriptor_heap(device_lost: bool, settings: &BTreeMap<String, St
     device_lost && settings.get(HEAP).is_none_or(|v| v != "1")
 }
 
+const DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+
+/// What the launcher sets before its window opens: WebKit's DMA-BUF renderer off, unless the player set `WEBKIT_DISABLE_DMABUF_RENDERER` to anything.
+pub fn window_env(env: Lookup) -> Option<(&'static str, &'static str)> {
+    env(DMABUF).is_none().then_some((DMABUF, "1"))
+}
+
 /// A scope's name in the desktop's form `app-<desktop entry, dashes escaped>-<random>`, unique by
 /// the launcher's process and the time.
 pub fn scope_unit(pid: u32, nanos: u128) -> String {
@@ -820,6 +827,14 @@ mod tests {
         assert!(suggest_descriptor_heap(true, &with("0")));
         assert!(!suggest_descriptor_heap(true, &with("1")), "already on");
         assert!(!suggest_descriptor_heap(false, &BTreeMap::new()), "no lost device");
+    }
+
+    #[test]
+    fn should_keep_the_window_off_the_card_unless_the_player_set_the_variable() {
+        assert_eq!(window_env(&env_of(&[])), Some(("WEBKIT_DISABLE_DMABUF_RENDERER", "1")));
+        for own in ["0", "", "1"] {
+            assert_eq!(window_env(&env_of(&[("WEBKIT_DISABLE_DMABUF_RENDERER", own)])), None, "{own:?}");
+        }
     }
 
     #[test]

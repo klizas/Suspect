@@ -35,6 +35,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 .splash-bar { width: 220px; height: 3px; background: var(--line); overflow: hidden; }
 .splash-bar i { display: block; width: 40%; height: 100%; background: var(--hi); animation: slide 1.2s ease-in-out infinite; }
 #splash.failed .splash-bar, #splash.failed .splash-mark::after { display: none; }
+#splash.gone .splash-bar i, #splash.gone .splash-mark::after { animation: none; }
 @keyframes arrive { from { opacity: 0; transform: scale(.94); } }
 @keyframes sheen { from { background-position: 120% 0; } to { background-position: -40% 0; } }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
