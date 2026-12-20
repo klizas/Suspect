@@ -174,8 +174,15 @@ pub fn driver_caches_root() -> Result<PathBuf, String> {
     crate::platform::cache_home(&crate::linux::env).ok_or_else(|| "HOME is not set".into())
 }
 
-/// Deletes every cache of the game, and with `driver` the driver's shader caches below `local`
-/// (files in use are left): the bytes freed.
+/// The driver's shader caches: the shared ones below `local`, and on Linux the game's own in its Proton prefix.
+fn driver_caches(private: &Path, local: &Path) -> Vec<PathBuf> {
+    let shared = DRIVER_CACHES.iter().map(|&[a, b]| if b.is_empty() { local.join(a) } else { local.join(a).join(b) });
+    let own = cfg!(target_os = "linux").then(|| crate::platform::driver_cache(&crate::platform::wine_prefix(private)));
+    shared.chain(own).collect()
+}
+
+/// Deletes every cache of the game, and with `driver` the driver's shader caches (files in use
+/// are left): the bytes freed.
 pub fn purge(private: &Path, local: &Path, driver: bool) -> Result<u64, String> {
     let mut freed = 0;
     // One cache that cannot go (a file in use, a link) does not keep the others.
@@ -198,8 +205,7 @@ pub fn purge(private: &Path, local: &Path, driver: bool) -> Result<u64, String> 
         }
     }
     if driver {
-        for &[a, b] in DRIVER_CACHES {
-            let root = if b.is_empty() { local.join(a) } else { local.join(a).join(b) };
+        for root in driver_caches(private, local) {
             if plain_dir(&root) {
                 freed += empty(&root);
             }
@@ -209,6 +215,43 @@ pub fn purge(private: &Path, local: &Path, driver: bool) -> Result<u64, String> 
         Some(e) => Err(e),
         None => Ok(freed),
     }
+}
+
+/// Whether a regular `.bin` file below `dir`, links not followed, has `limit` bytes or more.
+fn has_full_bin(dir: &Path, limit: u64) -> bool {
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(dir) = todo.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() && !kind.is_symlink() {
+                todo.push(e.path());
+            } else if kind.is_file() && e.path().extension().is_some_and(|x| x == "bin") && e.metadata().is_ok_and(|m| m.len() >= limit) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether `dir` is below `root` with no link from there down: then it is the launcher's own.
+fn own_dir(root: &Path, dir: &Path) -> bool {
+    let Ok(below) = dir.strip_prefix(root) else { return false };
+    let mut at = root.to_path_buf();
+    below.components().all(|c| {
+        at.push(c);
+        plain_dir(&at)
+    })
+}
+
+/// Empties the game's own driver cache folder `dir`, below the data folder `root` with no link on
+/// the way, when one of its `.bin` files has `limit` bytes or more, and says whether it did.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn empty_full_driver_cache(root: &Path, dir: &Path, limit: u64) -> bool {
+    let full = own_dir(root, dir) && has_full_bin(dir, limit);
+    if full {
+        empty(dir);
+    }
+    full
 }
 
 fn empty(dir: &Path) -> u64 {
@@ -533,10 +576,81 @@ mod tests {
             put(&local.join(a).join(b).join("x.bin"), "123");
         }
         put(&local.join("other").join("y.bin"), "4567");
-        assert_eq!(purge(&private, &local, true).unwrap(), 3 * DRIVER_CACHES.len() as u64);
+        let prefix = crate::platform::wine_prefix(&private);
+        let own = crate::platform::driver_cache(&prefix);
+        put(&own.join("GLCache").join("z.bin"), "12345");
+        put(&prefix.join("shadercache").join("other.bin"), "67");
+        let own_bytes = if cfg!(target_os = "linux") { 5 } else { 0 };
+        assert_eq!(purge(&private, &local, true).unwrap(), 3 * DRIVER_CACHES.len() as u64 + own_bytes);
         assert!(local.join("other").join("y.bin").is_file());
+        assert!(prefix.join("shadercache").join("other.bin").is_file(), "the rest of the prefix stays");
+        assert_eq!(own.join("GLCache").join("z.bin").is_file(), cfg!(windows), "the game's own driver cache is Linux's");
         #[cfg(target_os = "linux")]
         assert_eq!(DRIVER_CACHES, &[["nvidia", "GLCache"]]);
+        let _ = std::fs::remove_dir_all(&private);
+    }
+
+    #[test]
+    fn should_empty_the_games_driver_cache_only_when_a_cache_file_is_full() {
+        let private = scratch("driver-full");
+        let own = private.join("nvidiav1");
+        let deep = own.join("GLCache").join("5d8e").join("a1b2");
+        put(&deep.join("steamapp_shader_cache0.bin"), "12345");
+        put(&deep.join("steamapp_shader_cache0.toc"), "1234567890");
+        put(&own.join("GLCache").join("77f0").join("c3d4").join("steamapp_shader_cache1.bin"), "1");
+        put(&own.join("GLCache").join("stub"), "");
+        let all = [deep.join("steamapp_shader_cache0.bin"), deep.join("steamapp_shader_cache0.toc"), own.join("GLCache").join("stub")];
+        assert!(!empty_full_driver_cache(&private, &own, 6), "one byte under the limit");
+        assert!(!empty_full_driver_cache(&private, &own, 7), "only a .bin counts");
+        assert!(all.iter().all(|f| f.is_file()));
+        assert!(empty_full_driver_cache(&private, &own, 5), "a .bin at the limit, three folders deep");
+        assert!(own.is_dir() && std::fs::read_dir(&own).unwrap().next().is_none(), "everything in it goes, the folder stays");
+        assert!(!empty_full_driver_cache(&private, &private.join("none"), 1), "no folder");
+        let _ = std::fs::remove_dir_all(&private);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn should_not_follow_or_empty_a_linked_driver_cache() {
+        use std::os::unix::fs::symlink;
+        let private = scratch("driver-linked");
+        let elsewhere = private.join("elsewhere");
+        let big = elsewhere.join("GLCache").join("5d8e").join("a1b2").join("steamapp_shader_cache0.bin");
+        put(&big, "12345");
+        let linked = private.join("linked");
+        symlink(&elsewhere, &linked).unwrap();
+        assert!(!empty_full_driver_cache(&private, &linked, 5), "the folder itself is a link");
+        let own = private.join("nvidiav1");
+        put(&own.join("GLCache").join("small.bin"), "1");
+        symlink(&elsewhere, own.join("GLCache").join("other")).unwrap();
+        symlink(&big, own.join("GLCache").join("big.bin")).unwrap();
+        assert!(!empty_full_driver_cache(&private, &own, 5), "a link inside is not followed");
+        assert!(own.join("GLCache").join("small.bin").is_file() && big.is_file());
+        put(&own.join("GLCache").join("full.bin"), "12345");
+        assert!(empty_full_driver_cache(&private, &own, 5));
+        assert!(!own.join("GLCache").join("small.bin").exists() && big.is_file(), "what a link inside points to stays");
+        let _ = std::fs::remove_dir_all(&private);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn should_not_empty_a_driver_cache_below_a_linked_folder() {
+        use std::os::unix::fs::symlink;
+        let private = scratch("driver-linked-parent");
+        let elsewhere = private.join("elsewhere").join("nvidiav1");
+        put(&elsewhere.join("GLCache").join("steamapp_shader_cache0.bin"), "12345");
+        put(&elsewhere.join("sentinel"), "");
+        let root = private.join("data");
+        let prefix = crate::platform::wine_prefix(&root);
+        std::fs::create_dir_all(&prefix).unwrap();
+        symlink(private.join("elsewhere"), prefix.join("shadercache")).unwrap();
+        assert!(!empty_full_driver_cache(&root, &crate::platform::driver_cache(&prefix), 5), "shadercache is a link");
+        assert!(elsewhere.join("sentinel").is_file() && elsewhere.join("GLCache").join("steamapp_shader_cache0.bin").is_file());
+        let moved = private.join("moved");
+        put(&crate::platform::driver_cache(&crate::platform::wine_prefix(&moved)).join("full.bin"), "12345");
+        symlink(&moved, private.join("moved-here")).unwrap();
+        let here = private.join("moved-here");
+        assert!(empty_full_driver_cache(&here, &crate::platform::driver_cache(&crate::platform::wine_prefix(&here)), 5), "the data folder itself may be a link");
         let _ = std::fs::remove_dir_all(&private);
     }
 

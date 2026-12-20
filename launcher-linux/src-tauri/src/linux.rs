@@ -230,14 +230,14 @@ fn with_real_folders(folders: &[&Path]) -> Vec<PathBuf> {
     out
 }
 
-/// Makes a start ready for Proton: checks what it needs, puts the compiler beside the engine and
-/// adds Proton's environment.
+/// Makes a start ready for Proton: checks what it needs, puts the compiler beside the engine,
+/// adds Proton's environment and makes the game's driver cache folder, emptied first when full.
 pub fn ready(home: &Home, cfg: &Config, pc: &Pc, start: &mut Start, say: &dyn Fn(Progress)) -> Result<(), String> {
     if !which("umu-run") {
         return Err("no_umu".into());
     }
     let proton = identify(cfg, start).ok_or("no_proton")?;
-    let prefix = home.root.join("proton");
+    let prefix = platform::wine_prefix(&home.root);
     let used = [start.root.as_path(), home.root.as_path(), start.cache.as_path(), Path::new(&cfg.game_dir)];
     if let Some(bad) = used.iter().find(|f| !f.to_str().is_some_and(platform::wine_nameable)) {
         return Err(format!("wine_path:{}", bad.display()));
@@ -249,6 +249,11 @@ pub fn ready(home: &Home, cfg: &Config, pc: &Pc, start: &mut Start, say: &dyn Fn
     let card = pc.card.as_ref().filter(|_| pc.hybrid).map(|c| c.name.as_str());
     let wine = WineStart { prefix: &prefix, proton: &proton.path, install: &start.root, card, folders: &folders };
     start.env.extend(platform::wine_env(&wine, &env));
+    // Only with no engine of ours running: its driver would go on writing to the deleted files.
+    if let Some(own) = platform::own_driver_cache(&prefix, &env).filter(|_| crate::engine::running_game() != "suspect") {
+        crate::storage::empty_full_driver_cache(&home.root, &own, platform::DRIVER_CACHE_FILE_LIMIT);
+    }
+    let _ = std::fs::create_dir_all(platform::driver_cache(&prefix));
     Ok(())
 }
 

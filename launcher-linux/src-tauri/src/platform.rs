@@ -270,6 +270,24 @@ pub fn proton_build(version_file: Option<&str>, folder: &str) -> String {
     version_file.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(folder).to_string()
 }
 
+/// The Proton prefix in the launcher's data folder.
+pub fn wine_prefix(root: &Path) -> PathBuf {
+    root.join("proton")
+}
+
+/// The game's own NVIDIA shader cache, where Proton's `PROTON_LOCAL_SHADER_CACHE=1` puts it too (umu sets `STEAM_COMPAT_SHADER_PATH` to `<prefix>/shadercache`): any NVIDIA program trims the shared `GLCache` to its size limit.
+pub fn driver_cache(prefix: &Path) -> PathBuf {
+    prefix.join("shadercache").join("nvidiav1")
+}
+
+/// The game's driver cache folder the launcher looks after: none when the player set `__GL_SHADER_DISK_CACHE_PATH` to a folder of their own.
+pub fn own_driver_cache(prefix: &Path, env: Lookup) -> Option<PathBuf> {
+    env("__GL_SHADER_DISK_CACHE_PATH").is_none_or(|v| v.is_empty()).then(|| driver_cache(prefix))
+}
+
+/// The size at which a driver cache `.bin` is full: the driver's index holds 32-bit offsets, so the driver never finds again what it adds to a file this large, and the launcher empties the folder before a start.
+pub const DRIVER_CACHE_FILE_LIMIT: u64 = 1 << 32;
+
 /// What `umu-run` and Proton need to start the engine, the same for every start of a version.
 pub fn wine_env(w: &WineStart, env: Lookup) -> Vec<(String, String)> {
     let inherited = |k: &str| env(k).filter(|v| !v.is_empty());
@@ -282,7 +300,14 @@ pub fn wine_env(w: &WineStart, env: Lookup) -> Vec<(String, String)> {
         ("PROTON_ENABLE_NVAPI".into(), "1".into()),
         ("WINEDLLOVERRIDES".into(), format!("{overrides}d3dcompiler_47=n")),
         ("STEAM_COMPAT_INSTALL_PATH".into(), text(w.install)),
+        // Xalia shares the engine's driver cache key and can take its cache file: the engine then compiles every shader again.
+        ("PROTON_USE_XALIA".into(), inherited("PROTON_USE_XALIA").unwrap_or_else(|| "0".into())),
     ];
+    if let Some(cache) = own_driver_cache(w.prefix, env) {
+        out.push(("__GL_SHADER_DISK_CACHE_PATH".into(), text(&cache)));
+        out.push(("__GL_SHADER_DISK_CACHE_APP_NAME".into(), "steamapp_shader_cache".into()));
+        out.push(("__GL_SHADER_DISK_CACHE_SIZE".into(), "10737418240".into()));
+    }
     let rw = exposed(w.folders, env("PRESSURE_VESSEL_FILESYSTEMS_RW").as_deref());
     if !rw.is_empty() {
         out.push(("PRESSURE_VESSEL_FILESYSTEMS_RW".into(), rw));
@@ -787,10 +812,41 @@ mod tests {
         assert_eq!(got["PRESSURE_VESSEL_FILESYSTEMS_RW"], "/mnt/games/game");
         assert_eq!(got["DXVK_FILTER_DEVICE_NAME"], "NVIDIA GeForce RTX 5070 Ti");
         assert_eq!(got["VKD3D_FILTER_DEVICE_NAME"], "NVIDIA GeForce RTX 5070 Ti");
-        assert_eq!(got.len(), 9);
+        assert_eq!(got["PROTON_USE_XALIA"], "0");
+        assert_eq!(p(got["__GL_SHADER_DISK_CACHE_PATH"].as_str()), p("/home/a/.local/share/VIctorySuspect/proton/shadercache/nvidiav1"));
+        assert_eq!(got["__GL_SHADER_DISK_CACHE_APP_NAME"], "steamapp_shader_cache");
+        assert_eq!(got["__GL_SHADER_DISK_CACHE_SIZE"], "10737418240");
+        assert_eq!(got.len(), 13);
         let plain: std::collections::BTreeMap<String, String> = wine_env(&WineStart { card: None, folders: &[], ..w }, &env_of(&[("GAMEID", "umu-1234")])).into_iter().collect();
         assert_eq!((plain["GAMEID"].as_str(), plain["WINEDLLOVERRIDES"].as_str()), ("umu-1234", "d3dcompiler_47=n"));
         assert!(!plain.contains_key("PRESSURE_VESSEL_FILESYSTEMS_RW") && !plain.contains_key("DXVK_FILTER_DEVICE_NAME") && !plain.contains_key("VKD3D_FILTER_DEVICE_NAME"));
+    }
+
+    #[test]
+    fn should_give_the_engine_its_own_driver_cache_and_no_xalia_unless_the_player_set_them() {
+        let p = Path::new;
+        let w = WineStart { prefix: p("/home/a/proton"), proton: p("/p"), install: p("/v"), card: None, folders: &[] };
+        let got = |env: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> { wine_env(&w, &env_of(env)).into_iter().collect() };
+        assert_eq!(driver_cache(&wine_prefix(p("/home/a"))), p("/home/a/proton/shadercache/nvidiav1"));
+        let own = got(&[("__GL_SHADER_DISK_CACHE_PATH", "/home/a/glcache"), ("PROTON_USE_XALIA", "1")]);
+        assert!(["__GL_SHADER_DISK_CACHE_PATH", "__GL_SHADER_DISK_CACHE_APP_NAME", "__GL_SHADER_DISK_CACHE_SIZE"].iter().all(|k| !own.contains_key(*k)), "the player's folder, with the driver's own name and limit");
+        assert_eq!(own["PROTON_USE_XALIA"], "1");
+        let empty = got(&[("__GL_SHADER_DISK_CACHE_PATH", ""), ("PROTON_USE_XALIA", "")]);
+        assert_eq!((p(empty["__GL_SHADER_DISK_CACHE_PATH"].as_str()), empty["PROTON_USE_XALIA"].as_str()), (p("/home/a/proton/shadercache/nvidiav1"), "0"));
+    }
+
+    #[test]
+    fn should_own_the_driver_cache_folder_only_where_the_engine_gets_it() {
+        let p = Path::new;
+        let w = WineStart { prefix: p("/home/a/proton"), proton: p("/p"), install: p("/v"), card: None, folders: &[] };
+        let cases: [(&[(&str, &str)], bool); 3] = [(&[], true), (&[("__GL_SHADER_DISK_CACHE_PATH", "")], true), (&[("__GL_SHADER_DISK_CACHE_PATH", "/home/a/glcache")], false)];
+        for (pairs, own) in cases {
+            let env = env_of(pairs);
+            let given = wine_env(&w, &env).into_iter().find(|(k, _)| k == "__GL_SHADER_DISK_CACHE_PATH").map(|(_, v)| PathBuf::from(v));
+            assert_eq!(own_driver_cache(w.prefix, &env), given, "{pairs:?}");
+            assert_eq!(given.is_some(), own, "{pairs:?}");
+        }
+        assert_eq!(own_driver_cache(p("/home/a/proton"), &env_of(&[])), Some(driver_cache(p("/home/a/proton"))));
     }
 
     #[test]
