@@ -27,7 +27,7 @@ The installer builds the [Linux client](../../launcher-linux/PLATFORM.md) from `
 2. Build and install the launcher:
 
    ```sh
-   git clone https://github.com/DKSus17/Suspect.git
+   git clone https://github.com/klizas/Suspect.git
    cd Suspect
    bash launcher/linux/install.sh
    ```
